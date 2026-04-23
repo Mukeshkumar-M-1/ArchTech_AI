@@ -1,0 +1,196 @@
+"""
+codegen.py  —  ArchTech RAG v3
+Changes vs v2:
+  • detect_all_protocols() — finds ALL protocols in a requirement (not just first match)
+  • generate_for_protocol() — generates one .h / .c pair per interface
+  • process_requirement_to_code() now returns a list of file pairs (one per protocol)
+  • Markdown fences still stripped from output
+  • import re at top
+"""
+
+import re
+import json
+from pathlib import Path
+from llm_handler import get_code_llm
+
+from config import CODE_DIR
+
+# ─── Protocol detection ───────────────────────────────────────────────────────
+
+_PROTOCOL_MAP: dict[str, list[str]] = {
+    "RS422":    ["rs422", "rs-422", "rs 422"],
+    "RS232":    ["rs232", "rs-232", "rs 232"],
+    "UART":     ["uart", "usart"],
+    "CAN":      ["can bus", "canbus", "iso 11898"],
+    "I2C":      ["i2c", "i²c", "two-wire"],
+    "SPI":      ["spi"],
+    "PCIe":     ["pcie", "pci express"],
+    "PCI":      ["pci"],
+    "Ethernet": ["ethernet", "10base", "100base", "gigabit"],
+    "ADC":      ["adc", "analog-to-digital"],
+    "DAC":      ["dac", "digital-to-analog"],
+    "JTAG":     ["jtag", "ieee 1149"],
+}
+
+def detect_protocol(text: str) -> str:
+    """Return the first matched protocol or 'General'."""
+    t = text.lower()
+    for proto, variants in _PROTOCOL_MAP.items():
+        if any(v in t for v in variants):
+            return proto
+    return "General"
+
+
+def detect_all_protocols(text: str) -> list[str]:
+    """Return ALL matched protocols.  Falls back to ['General'] if none found."""
+    t = text.lower()
+    found = []
+    for proto, variants in _PROTOCOL_MAP.items():
+        if any(v in t for v in variants):
+            found.append(proto)
+    return found if found else ["General"]
+
+
+# ─── Code generator ───────────────────────────────────────────────────────────
+
+_HEADER_MARKER = "=== HEADER (.h) ==="
+_SOURCE_MARKER = "=== SOURCE (.c) ==="
+
+
+def _strip_fences(code: str) -> str:
+    """Remove ```c ... ``` Markdown fences from LLM output."""
+    return re.sub(r"```[a-zA-Z]*\n?", "", code).strip()
+
+
+class CodeGenerator:
+    def __init__(self):
+        self.llm = get_code_llm()
+
+    def generate(self, requirement_text: str, protocol: str) -> dict:
+        """
+        Generates C code for a specific requirement and protocol using the Code LLM.
+
+        Logic:
+            1. Constructs a prompt with specific markers for header and source blocks.
+            2. Calls the Code LLM (Qwen) with a low temperature for deterministic output.
+            3. Parses the LLM response using markers (=== HEADER === / === SOURCE ===).
+            4. Returns a dictionary containing the generated header and source content.
+
+        Args:
+            requirement_text (str): The raw technical requirement.
+            protocol (str): The detected communication protocol (e.g., 'PCIe').
+
+        Returns:
+            dict: Contains 'header', 'source', and 'protocol' keys, or an 'error' key.
+        """
+        if not self.llm:
+            return {"error": "Code LLM not loaded — check model path in llm_handler.py"}
+
+        prompt = (
+            "<|im_start|>system\n"
+            "You are an expert embedded C programmer. "
+            f"Generate clean, portable, production-quality C code for a {protocol} driver/interface.\n"
+            "Output format — use these EXACT markers (no other text before/after):\n\n"
+            f"{_HEADER_MARKER}\n"
+            "```c\n"
+            "/* .h file: include guard, typedefs, structs, function declarations */\n"
+            "```\n\n"
+            f"{_SOURCE_MARKER}\n"
+            "```c\n"
+            "/* .c file: #include, static vars, all function implementations with inline comments */\n"
+            "```\n"
+            "<|im_end|>\n"
+            "<|im_start|>user\n"
+            f"Requirement: {requirement_text}\n"
+            f"Communication protocol / interface: {protocol}\n"
+            "<|im_end|>\n"
+            "<|im_start|>assistant\n"
+        )
+
+        try:
+            resp   = self.llm(
+                prompt,
+                max_tokens=2500,
+                temperature=0.05,
+                stop=["<|im_end|>"],
+                echo=False,
+            )
+            output = resp["choices"][0]["text"].strip()
+
+            if _SOURCE_MARKER in output:
+                parts  = output.split(_SOURCE_MARKER)
+                header = _strip_fences(parts[0].replace(_HEADER_MARKER, "").strip())
+                source = _strip_fences(parts[1].strip())
+            else:
+                header = (
+                    f"/* Auto-generated header — {protocol} interface */\n"
+                    f"#ifndef {protocol.upper()}_DRV_H\n"
+                    f"#define {protocol.upper()}_DRV_H\n\n"
+                    "/* See .c file for implementation */\n\n"
+                    f"#endif /* {protocol.upper()}_DRV_H */\n"
+                )
+                source = _strip_fences(output)
+
+            return {"protocol": protocol, "header": header, "source": source}
+
+        except Exception as exc:
+            print(f"Code generation error ({protocol}): {exc}")
+            return {"error": str(exc)}
+
+
+# ─── Public entry point ───────────────────────────────────────────────────────
+
+def process_requirement_to_code(rid: str) -> list[dict]:
+    """
+    Orchestrates the transformation of a stored requirement into C source files.
+
+    Logic:
+        1. Loads the requirement JSON by ID.
+        2. Detects all applicable protocols (e.g., a requirement might mention both SPI and UART).
+        3. For each protocol, generates a .h and .c file using CodeGenerator.
+        4. Saves the files to 'generated_code/' with naming convention 'RID_protocol.c/h'.
+
+    Args:
+        rid (str): The unique requirement ID (e.g., 'SYR-a1b2c3d4').
+
+    Returns:
+        list[dict]: List of results for each generated protocol (paths, content, protocol name).
+    """
+    req_file = Path(f"requirements/{rid}.json")
+    if not req_file.exists():
+        print(f"⚠️  Requirement file not found: {req_file}")
+        return []
+
+    data      = json.loads(req_file.read_text(encoding="utf-8"))
+    text      = data.get("text", "")
+    protocols = detect_all_protocols(text)
+
+    gen     = CodeGenerator()
+    results = []
+
+    for protocol in protocols:
+        result = gen.generate(text, protocol)
+
+        if "error" in result:
+            print(f"Code gen failed for {rid} / {protocol}: {result['error']}")
+            continue
+
+        safe_proto = protocol.lower().replace(" ", "_")
+        base       = f"{rid}_{safe_proto}"
+        h_path     = CODE_DIR / f"{base}.h"
+        c_path     = CODE_DIR / f"{base}.c"
+
+        h_path.write_text(result["header"], encoding="utf-8")
+        c_path.write_text(result["source"], encoding="utf-8")
+
+        results.append({
+            "requirement_id": rid,
+            "protocol":       protocol,
+            "header_file":    h_path.name,
+            "source_file":    c_path.name,
+            "header_content": result["header"],
+            "source_content": result["source"],
+        })
+        print(f"  ✅  {rid} / {protocol} → {h_path.name}, {c_path.name}")
+
+    return results

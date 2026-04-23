@@ -1,0 +1,2010 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ArchTech RAG — Document Intelligence</title>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <!-- Mermaid for block diagrams and flowcharts -->
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <style>
+      /* ─── Reset & variables ─── */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      :root {
+        --bg: #0c1220;
+        --sidebar: #111827;
+        --card: #1a2236;
+        --border: rgba(255, 255, 255, 0.08);
+        --text: #e2e8f0;
+        --muted: #64748b;
+        --primary: #6366f1;
+        --primary-soft: rgba(99, 102, 241, 0.15);
+        --cyan: #22d3ee;
+        --cyan-soft: rgba(34, 211, 238, 0.12);
+        --green: #10b981;
+        --red: #f87171;
+        --amber: #fbbf24;
+        --radius: 14px;
+        --radius-sm: 8px;
+        --shadow: 0 4px 24px rgba(0, 0, 0, 0.4);
+      }
+      html,
+      body {
+        height: 100%;
+        overflow: hidden;
+      }
+      body {
+        font-family: "Inter", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        display: flex;
+        flex-direction: column;
+      }
+
+      /* ─── Header ─── */
+      .app-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 24px;
+        background: var(--sidebar);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .app-logo {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 700;
+        font-size: 1.1rem;
+      }
+      .app-logo span {
+        background: linear-gradient(135deg, #6366f1, #22d3ee);
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .app-logo .badge {
+        font-size: 0.65rem;
+        font-weight: 600;
+        padding: 2px 8px;
+        background: var(--primary-soft);
+        color: var(--primary);
+        border-radius: 9999px;
+        border: 1px solid var(--primary);
+        -webkit-text-fill-color: var(--primary);
+      }
+      .header-stats {
+        display: flex;
+        gap: 20px;
+      }
+      .stat {
+        text-align: center;
+        font-size: 0.75rem;
+        color: var(--muted);
+      }
+      .stat strong {
+        display: block;
+        font-size: 1.1rem;
+        color: var(--cyan);
+        font-weight: 700;
+      }
+
+      /* ─── Chain pipeline banner ─── */
+      .chain-pipeline {
+        display: flex;
+        align-items: center;
+        gap: 0;
+        padding: 8px 24px;
+        background: var(--sidebar);
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .cp-step {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.72rem;
+        font-weight: 600;
+        padding: 4px 12px;
+        border-radius: 4px;
+        color: var(--muted);
+        background: transparent;
+        border: 1px solid var(--border);
+        position: relative;
+      }
+      .cp-step.active {
+        color: var(--amber);
+        border-color: var(--amber);
+        background: rgba(251, 191, 36, 0.08);
+      }
+      .cp-step.done {
+        color: var(--green);
+        border-color: var(--green);
+        background: rgba(16, 185, 129, 0.08);
+      }
+      .cp-arrow {
+        color: var(--muted);
+        margin: 0 4px;
+        font-size: 0.75rem;
+      }
+
+      /* ─── Layout ─── */
+      .workspace {
+        display: flex;
+        flex: 1;
+        overflow: hidden;
+      }
+
+      /* ─── Sidebar ─── */
+      .sidebar {
+        width: 360px;
+        flex-shrink: 0;
+        background: var(--sidebar);
+        border-right: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .sidebar-section {
+        flex-shrink: 0;
+        padding: 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .sidebar-section.grow {
+        flex: 1;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .section-label {
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        color: var(--muted);
+        text-transform: uppercase;
+        margin-bottom: 10px;
+      }
+      .scan-row {
+        display: flex;
+        gap: 8px;
+      }
+      .input-field {
+        flex: 1;
+        padding: 9px 12px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        color: var(--text);
+        font-size: 0.85rem;
+        outline: none;
+      }
+      .input-field::placeholder {
+        color: var(--muted);
+      }
+      .input-field:focus {
+        border-color: var(--primary);
+      }
+      .btn {
+        padding: 9px 16px;
+        border: none;
+        border-radius: var(--radius-sm);
+        font-weight: 600;
+        font-size: 0.82rem;
+        cursor: pointer;
+        transition: 0.15s;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      .btn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .btn-primary {
+        background: var(--primary);
+        color: #fff;
+      }
+      .btn-primary:hover:not(:disabled) {
+        background: #4f46e5;
+      }
+      .btn-cyan {
+        background: var(--cyan);
+        color: #0c1220;
+      }
+      .btn-cyan:hover:not(:disabled) {
+        background: #06b6d4;
+      }
+      .btn-green {
+        background: var(--green);
+        color: #fff;
+      }
+      .btn-green:hover:not(:disabled) {
+        background: #059669;
+      }
+      .btn-ghost {
+        background: var(--card);
+        color: var(--text);
+        border: 1px solid var(--border);
+      }
+      .btn-ghost:hover:not(:disabled) {
+        background: rgba(255, 255, 255, 0.06);
+      }
+      .btn-sm {
+        padding: 6px 12px;
+        font-size: 0.75rem;
+      }
+      .btn-icon {
+        padding: 9px 11px;
+      }
+
+      /* ─── Keywords ─── */
+      .keyword-cloud {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        max-height: 80px;
+        overflow-y: auto;
+        margin-top: 6px;
+      }
+      .kw-chip {
+        font-size: 0.7rem;
+        padding: 3px 10px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 9999px;
+        color: var(--text);
+        cursor: pointer;
+        transition: 0.12s;
+      }
+      .kw-chip:hover,
+      .kw-chip.active {
+        background: var(--cyan-soft);
+        border-color: var(--cyan);
+        color: var(--cyan);
+      }
+
+      /* ─── Requirement list ─── */
+      .req-toolbar {
+        display: flex;
+        align-items: center;
+        margin-bottom: 8px;
+      }
+      .req-search {
+        flex: 1;
+        padding: 7px 10px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        color: var(--text);
+        font-size: 0.8rem;
+        outline: none;
+      }
+      .req-search:focus {
+        border-color: var(--primary);
+      }
+      .req-list {
+        flex: 1;
+        overflow-y: auto;
+      }
+      .req-item {
+        display: flex;
+        gap: 10px;
+        padding: 11px 12px;
+        border-bottom: 1px solid var(--border);
+        cursor: pointer;
+        transition: 0.12s;
+      }
+      .req-item:hover {
+        background: rgba(255, 255, 255, 0.03);
+      }
+      .req-item.selected {
+        background: var(--primary-soft);
+      }
+      .req-check {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        margin-top: 2px;
+        border: 1.5px solid var(--muted);
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        transition: 0.12s;
+      }
+      .req-item.selected .req-check {
+        background: var(--primary);
+        border-color: var(--primary);
+      }
+      .req-item.selected .req-check::after {
+        content: "✓";
+        font-size: 0.7rem;
+        color: #fff;
+        font-weight: 700;
+      }
+      .req-id {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.7rem;
+        color: var(--cyan);
+      }
+      .req-text {
+        font-size: 0.8rem;
+        line-height: 1.5;
+        color: #cbd5e1;
+        margin-top: 3px;
+      }
+      .req-meta {
+        display: flex;
+        gap: 6px;
+        margin-top: 5px;
+        flex-wrap: wrap;
+      }
+      .tag {
+        font-size: 0.65rem;
+        padding: 2px 7px;
+        border-radius: 9999px;
+        font-weight: 600;
+      }
+      .tag-high {
+        background: rgba(248, 113, 113, 0.15);
+        color: var(--red);
+      }
+      .tag-normal {
+        background: rgba(96, 165, 250, 0.15);
+        color: #60a5fa;
+      }
+      .tag-proto {
+        background: rgba(167, 139, 250, 0.15);
+        color: #a78bfa;
+      }
+      .tag-syrs {
+        background: rgba(34, 211, 238, 0.12);
+        color: var(--cyan);
+      }
+      .tag-hrs {
+        background: rgba(251, 191, 36, 0.12);
+        color: var(--amber);
+      }
+      .tag-srs {
+        background: rgba(16, 185, 129, 0.12);
+        color: var(--green);
+      }
+      .tag-sdd {
+        background: rgba(99, 102, 241, 0.12);
+        color: var(--primary);
+      }
+
+      /* ─── Main panel ─── */
+      .main-panel {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+      .tab-bar {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        padding: 10px 20px 0;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .tab {
+        padding: 9px 18px;
+        font-size: 0.83rem;
+        font-weight: 500;
+        color: var(--muted);
+        border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+        cursor: pointer;
+        border-bottom: 2px solid transparent;
+        transition: 0.15s;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      .tab:hover {
+        color: var(--text);
+      }
+      .tab.active {
+        color: var(--cyan);
+        border-bottom-color: var(--cyan);
+      }
+      .tab-content {
+        display: none;
+        flex: 1;
+        overflow: hidden;
+        flex-direction: column;
+      }
+      .tab-content.active {
+        display: flex;
+      }
+
+      /* ─── Generate tab controls ─── */
+      .gen-controls {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .ctrl-group {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .ctrl-label {
+        font-size: 0.7rem;
+        font-weight: 600;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      select.input-field {
+        min-width: 180px;
+        cursor: pointer;
+      }
+      .btn-group {
+        display: flex;
+        gap: 8px;
+        margin-left: auto;
+        align-items: flex-end;
+      }
+
+      /* ─── Progress ─── */
+      .progress-bar-wrap {
+        padding: 10px 20px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+        display: none;
+      }
+      .progress-bar-wrap.visible {
+        display: block;
+      }
+      .progress-info {
+        display: flex;
+        justify-content: space-between;
+        font-size: 0.75rem;
+        color: var(--muted);
+        margin-bottom: 6px;
+      }
+      .progress-track {
+        background: var(--card);
+        border-radius: 9999px;
+        height: 5px;
+        overflow: hidden;
+      }
+      .progress-fill {
+        height: 100%;
+        background: linear-gradient(90deg, var(--primary), var(--cyan));
+        border-radius: 9999px;
+        transition: width 0.3s ease;
+      }
+
+      /* ─── Chain tabs ─── */
+      .chain-tabs {
+        display: none;
+        gap: 6px;
+        padding: 10px 20px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .chain-tabs.visible {
+        display: flex;
+      }
+      .chain-tab {
+        padding: 5px 14px;
+        font-size: 0.78rem;
+        font-weight: 600;
+        border-radius: 9999px;
+        cursor: pointer;
+        transition: 0.12s;
+        background: var(--card);
+        color: var(--muted);
+        border: 1px solid var(--border);
+      }
+      .chain-tab.active {
+        background: rgba(251, 191, 36, 0.12);
+        color: var(--amber);
+        border-color: var(--amber);
+      }
+      .chain-tab.done {
+        color: var(--green);
+        border-color: var(--green);
+        background: rgba(16, 185, 129, 0.1);
+      }
+
+      /* ─── Doc output ─── */
+      .doc-output-wrap {
+        flex: 1;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+      }
+      .doc-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--border);
+        flex-shrink: 0;
+      }
+      .doc-toolbar .doc-title {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: var(--muted);
+        flex: 1;
+      }
+      .doc-preview {
+        flex: 1;
+        overflow-y: auto;
+        padding: 32px 40px;
+        background: #fff;
+        color: #1a1a1a;
+      }
+      .doc-preview.empty {
+        background: var(--card);
+        color: var(--muted);
+        display: grid;
+        place-items: center;
+        font-size: 0.9rem;
+      }
+      .doc-preview h1 {
+        font-size: 1.6rem;
+        margin-bottom: 0.5rem;
+        color: #111;
+        border-bottom: 2px solid #e5e7eb;
+        padding-bottom: 0.4rem;
+      }
+      .doc-preview h2 {
+        font-size: 1.25rem;
+        margin: 1.8rem 0 0.6rem;
+        color: #1f2937;
+      }
+      .doc-preview h3 {
+        font-size: 1.05rem;
+        margin: 1.4rem 0 0.4rem;
+        color: #374151;
+      }
+      .doc-preview h4 {
+        font-size: 0.95rem;
+        margin: 1rem 0 0.3rem;
+        color: #4b5563;
+      }
+      .doc-preview p {
+        margin-bottom: 0.8rem;
+        line-height: 1.7;
+        font-size: 0.9rem;
+      }
+      .doc-preview table {
+        width: 100%;
+        border-collapse: collapse;
+        margin: 1rem 0;
+        font-size: 0.83rem;
+      }
+      .doc-preview th {
+        background: #f3f4f6;
+        padding: 8px;
+        text-align: left;
+        border: 1px solid #d1d5db;
+        font-weight: 600;
+        color: #1f2937;
+      }
+      .doc-preview td {
+        padding: 7px 8px;
+        border: 1px solid #e5e7eb;
+        vertical-align: top;
+      }
+      .doc-preview tr:nth-child(even) td {
+        background: #f9fafb;
+      }
+      .doc-preview ul,
+      .doc-preview ol {
+        margin: 0.5rem 0 0.8rem 1.5rem;
+      }
+      .doc-preview li {
+        line-height: 1.6;
+        font-size: 0.88rem;
+        margin-bottom: 0.2rem;
+      }
+      .doc-preview code {
+        background: #f0f0f0;
+        padding: 1px 5px;
+        border-radius: 3px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.82rem;
+      }
+      .doc-preview pre {
+        background: #1e1e1e;
+        color: #d4d4d4;
+        padding: 16px;
+        border-radius: 6px;
+        overflow-x: auto;
+        margin: 1rem 0;
+        font-size: 0.82rem;
+      }
+      .doc-preview hr {
+        border: none;
+        border-top: 1px solid #e5e7eb;
+        margin: 1.5rem 0;
+      }
+      .doc-preview strong {
+        font-weight: 600;
+      }
+      .doc-preview blockquote {
+        border-left: 3px solid #6366f1;
+        padding-left: 12px;
+        color: #4b5563;
+        font-style: italic;
+        margin: 1rem 0;
+      }
+      /* Mermaid diagrams in doc preview */
+      .doc-preview .mermaid {
+        background: #f8faff;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+        padding: 16px;
+        margin: 1rem 0;
+        text-align: center;
+        overflow-x: auto;
+      }
+
+      /* Streaming cursor */
+      .stream-cursor::after {
+        content: "▋";
+        animation: blink 0.8s infinite;
+        color: var(--primary);
+        margin-left: 2px;
+      }
+      @keyframes blink {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0;
+        }
+      }
+      .doc-preview .section-new {
+        animation: fadeSlide 0.35s ease;
+      }
+      @keyframes fadeSlide {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      /* ─── Code tab ─── */
+      .code-panel {
+        padding: 20px;
+        flex: 1;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .code-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+      }
+      .code-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .code-card-title {
+        font-weight: 600;
+        font-size: 0.9rem;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .proto-badge {
+        font-size: 0.7rem;
+        padding: 2px 8px;
+        border-radius: 9999px;
+        font-weight: 700;
+        background: rgba(167, 139, 250, 0.2);
+        color: #a78bfa;
+      }
+      .code-file-tabs {
+        display: flex;
+        gap: 8px;
+        padding: 10px 16px;
+        border-bottom: 1px solid var(--border);
+      }
+      .code-file-tab {
+        font-size: 0.75rem;
+        font-weight: 600;
+        padding: 4px 12px;
+        border-radius: 9999px;
+        cursor: pointer;
+        background: var(--bg);
+        color: var(--muted);
+        border: 1px solid var(--border);
+        transition: 0.12s;
+      }
+      .code-file-tab.active {
+        background: var(--primary-soft);
+        color: var(--primary);
+        border-color: var(--primary);
+      }
+      .code-body pre {
+        margin: 0;
+        padding: 20px;
+        overflow-x: auto;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.8rem;
+        line-height: 1.6;
+        background: transparent;
+        color: #a9b4c7;
+      }
+      .code-placeholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 1;
+        flex-direction: column;
+        gap: 10px;
+        color: var(--muted);
+        font-size: 0.9rem;
+        padding: 40px;
+      }
+
+      /* ─── Traceability ─── */
+      .trace-panel {
+        padding: 20px;
+        flex: 1;
+        overflow-y: auto;
+      }
+      .trace-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+      .trace-chain-summary {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+      }
+      .trace-type-pill {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 12px;
+        border-radius: 9999px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        border: 1px solid;
+      }
+      .trace-table-wrap {
+        overflow-x: auto;
+      }
+      .trace-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.8rem;
+      }
+      .trace-table th {
+        background: var(--card);
+        padding: 9px 12px;
+        text-align: left;
+        border: 1px solid var(--border);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .trace-table td {
+        padding: 8px 12px;
+        border: 1px solid var(--border);
+        vertical-align: top;
+      }
+      .trace-table tr:nth-child(even) td {
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .trace-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 0.7rem;
+        padding: 2px 7px;
+        border-radius: 4px;
+        margin: 2px;
+        background: var(--primary-soft);
+        color: var(--primary);
+        border: 1px solid var(--primary);
+      }
+      .trace-link.downstream {
+        background: rgba(16, 185, 129, 0.1);
+        color: var(--green);
+        border-color: var(--green);
+      }
+      .trace-link.upstream {
+        background: rgba(248, 113, 113, 0.1);
+        color: var(--red);
+        border-color: var(--red);
+      }
+      .trace-link.peer {
+        background: var(--primary-soft);
+        color: var(--primary);
+        border-color: var(--primary);
+      }
+      .strength-bar {
+        display: inline-block;
+        height: 6px;
+        border-radius: 3px;
+        background: var(--green);
+        vertical-align: middle;
+        margin-left: 6px;
+      }
+
+      /* ─── Toast ─── */
+      .toast {
+        position: fixed;
+        bottom: 24px;
+        right: 24px;
+        z-index: 9999;
+        background: #1e293b;
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 12px 18px;
+        font-size: 0.83rem;
+        color: var(--text);
+        box-shadow: var(--shadow);
+        transform: translateY(20px);
+        opacity: 0;
+        transition: 0.25s;
+        pointer-events: none;
+      }
+      .toast.show {
+        transform: translateY(0);
+        opacity: 1;
+      }
+      .toast.success {
+        border-left: 3px solid var(--green);
+      }
+      .toast.error {
+        border-left: 3px solid var(--red);
+      }
+      .toast.info {
+        border-left: 3px solid var(--cyan);
+      }
+
+      /* ─── Scrollbars ─── */
+      ::-webkit-scrollbar {
+        width: 5px;
+        height: 5px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.12);
+        border-radius: 9999px;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Header -->
+    <header class="app-header">
+      <div class="app-logo">
+        <i class="fas fa-microchip" style="color: var(--cyan)"></i>
+        <span>ArchTech RAG</span>
+        <span class="badge">v3.0</span>
+      </div>
+      <div class="header-stats">
+        <div class="stat"><strong id="stat-reqs">0</strong>Requirements</div>
+        <div class="stat"><strong id="stat-selected">0</strong>Selected</div>
+        <div class="stat"><strong id="stat-protos">—</strong>Protocols</div>
+        <div class="stat"><strong id="stat-docs">0</strong>Generated</div>
+      </div>
+    </header>
+
+    <!-- Chain pipeline status banner -->
+    <div class="chain-pipeline" id="chainPipeline">
+      <div class="cp-step" id="cp-TechSpec">
+        <i class="fas fa-file-pdf"></i>TechSpec
+      </div>
+      <span class="cp-arrow">→</span>
+      <div class="cp-step" id="cp-SyRS">
+        <i class="fas fa-layer-group"></i>SyRS
+      </div>
+      <span class="cp-arrow">→</span>
+      <div class="cp-step" id="cp-HRS"><i class="fas fa-microchip"></i>HRS</div>
+      <span class="cp-arrow">→</span>
+      <div class="cp-step" id="cp-SRS"><i class="fas fa-code"></i>SRS</div>
+      <span class="cp-arrow">→</span>
+      <div class="cp-step" id="cp-SDD">
+        <i class="fas fa-diagram-project"></i>SDD
+      </div>
+    </div>
+
+    <!-- Workspace -->
+    <div class="workspace">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <!-- Scan -->
+        <div class="sidebar-section">
+          <div class="section-label">
+            <i class="fas fa-file-pdf" style="margin-right: 4px"></i>TechSpec
+            Source
+          </div>
+          <div class="scan-row">
+            <input
+              class="input-field"
+              id="pathInput"
+              placeholder="C:/path/to/TechSpec.pdf or folder"
+            />
+            <button
+              class="btn btn-ghost btn-icon"
+              id="browseBtn"
+              title="Browse"
+            >
+              <i class="fas fa-folder-open"></i>
+            </button>
+            <button class="btn btn-primary" id="scanBtn">
+              <i class="fas fa-radar"></i>Scan
+            </button>
+          </div>
+        </div>
+        <!-- Keywords -->
+        <div class="sidebar-section">
+          <div class="section-label">
+            <i class="fas fa-tags" style="margin-right: 4px"></i>Keyword Cloud
+          </div>
+          <div class="keyword-cloud" id="keywordCloud">
+            <span style="color: var(--muted); font-size: 0.75rem"
+              >Scan a TechSpec to load keywords</span
+            >
+          </div>
+        </div>
+        <!-- Requirements -->
+        <div class="sidebar-section grow">
+          <div class="section-label">
+            <i class="fas fa-list-check" style="margin-right: 4px"></i
+            >Requirements
+          </div>
+          <div class="req-toolbar">
+            <input
+              class="req-search"
+              id="reqSearch"
+              placeholder="🔍  Search requirements…"
+            />
+            <button
+              class="btn btn-ghost btn-sm"
+              id="selectAllBtn"
+              style="margin-left: 8px"
+            >
+              All
+            </button>
+            <button class="btn btn-ghost btn-sm" id="clearAllBtn">None</button>
+          </div>
+          <div class="req-list" id="reqList">
+            <div
+              style="
+                padding: 32px;
+                text-align: center;
+                color: var(--muted);
+                font-size: 0.85rem;
+              "
+            >
+              <i
+                class="fas fa-inbox"
+                style="
+                  font-size: 2rem;
+                  display: block;
+                  margin-bottom: 8px;
+                  opacity: 0.4;
+                "
+              ></i>
+              Click Scan to extract requirements
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main panel -->
+      <main class="main-panel">
+        <div class="tab-bar">
+          <div class="tab active" data-tab="generate">
+            <i class="fas fa-wand-magic-sparkles"></i>Generate
+          </div>
+          <div class="tab" data-tab="code"><i class="fas fa-code"></i>Code</div>
+          <div class="tab" data-tab="trace">
+            <i class="fas fa-diagram-project"></i>Traceability
+          </div>
+        </div>
+
+        <!-- GENERATE tab -->
+        <div class="tab-content active" id="tab-generate">
+          <div class="gen-controls">
+            <div class="ctrl-group">
+              <span class="ctrl-label">Document Type</span>
+              <select class="input-field" id="templateType">
+                <option value="SyRS">SyRS — System Requirements</option>
+                <option value="HRS">HRS — Hardware Requirements</option>
+                <option value="SRS">SRS — Software Requirements</option>
+                <option value="SDD">SDD — Software Design</option>
+              </select>
+            </div>
+            <div class="ctrl-group" style="flex: 1">
+              <span class="ctrl-label">Additional Instructions (optional)</span>
+              <input
+                class="input-field"
+                id="userQuery"
+                placeholder="e.g. Focus on RS422 interface, target board: cPCI-7497"
+                style="width: 100%"
+              />
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-primary" id="genBtn">
+                <i class="fas fa-play"></i>Generate
+              </button>
+              <button
+                class="btn btn-ghost"
+                id="chainBtn"
+                title="Generate all 4 docs with context chaining"
+              >
+                <i class="fas fa-link"></i>Full Chain
+              </button>
+            </div>
+          </div>
+
+          <!-- Progress -->
+          <div class="progress-bar-wrap" id="progressWrap">
+            <div class="progress-info">
+              <span id="progressLabel">Generating…</span>
+              <span id="progressPct">0%</span>
+            </div>
+            <div class="progress-track">
+              <div
+                class="progress-fill"
+                id="progressFill"
+                style="width: 0%"
+              ></div>
+            </div>
+          </div>
+
+          <!-- Chain doc tabs -->
+          <div class="chain-tabs" id="chainTabs">
+            <div class="chain-tab active" data-doc="SyRS">SyRS</div>
+            <div class="chain-tab" data-doc="HRS">HRS</div>
+            <div class="chain-tab" data-doc="SRS">SRS</div>
+            <div class="chain-tab" data-doc="SDD">SDD</div>
+          </div>
+
+          <!-- Doc output -->
+          <div class="doc-output-wrap">
+            <div class="doc-toolbar">
+              <span class="doc-title" id="docTitle"
+                >No document generated yet</span
+              >
+              <button
+                class="btn btn-ghost btn-sm"
+                id="copyBtn"
+                title="Copy markdown"
+                style="display: none"
+              >
+                <i class="fas fa-copy"></i>Copy
+              </button>
+              <button
+                class="btn btn-ghost btn-sm"
+                id="downloadBtn"
+                title="Download .md"
+                style="display: none"
+              >
+                <i class="fas fa-download"></i>Download
+              </button>
+              <button
+                class="btn btn-ghost btn-sm"
+                id="printBtn"
+                title="Print / Save PDF"
+                style="display: none"
+              >
+                <i class="fas fa-print"></i>Print
+              </button>
+            </div>
+            <div class="doc-preview empty" id="docPreview">
+              <i
+                class="fas fa-file-lines"
+                style="font-size: 3rem; opacity: 0.2; margin-bottom: 12px"
+              ></i>
+              <span>Select requirements and click Generate</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- CODE tab -->
+        <div class="tab-content" id="tab-code">
+          <div
+            style="
+              padding: 16px 20px;
+              border-bottom: 1px solid var(--border);
+              flex-shrink: 0;
+              display: flex;
+              align-items: center;
+              gap: 10px;
+            "
+          >
+            <span style="font-size: 0.8rem; color: var(--muted); flex: 1"
+              >Select requirements with communication protocols — one
+              <code>.h</code> + <code>.c</code> pair is generated per detected
+              interface.</span
+            >
+            <button class="btn btn-green" id="codeGenBtn">
+              <i class="fas fa-bolt"></i>Generate Code
+            </button>
+          </div>
+          <div class="code-panel" id="codePanel">
+            <div class="code-placeholder">
+              <i
+                class="fas fa-microchip"
+                style="font-size: 3rem; opacity: 0.2"
+              ></i>
+              <span>Protocol-specific C code will appear here</span>
+              <span style="font-size: 0.75rem; color: var(--muted)"
+                >Detected protocols: UART · SPI · I²C · CAN · RS422 · PCIe · ADC
+                · DAC…</span
+              >
+            </div>
+          </div>
+        </div>
+
+        <!-- TRACEABILITY tab -->
+        <div class="tab-content" id="tab-trace">
+          <div
+            style="
+              padding: 14px 20px;
+              border-bottom: 1px solid var(--border);
+              flex-shrink: 0;
+              display: flex;
+              gap: 10px;
+              align-items: center;
+            "
+          >
+            <span style="font-size: 0.8rem; color: var(--muted); flex: 1"
+              >Requirement linkage matrix — keyword overlap + cross-document
+              chain links (threshold: 1 shared keyword).</span
+            >
+            <button class="btn btn-primary btn-sm" id="traceBtn">
+              <i class="fas fa-network-wired"></i>Build Matrix
+            </button>
+          </div>
+          <div class="trace-panel" id="tracePanel">
+            <div class="code-placeholder">
+              <i
+                class="fas fa-diagram-project"
+                style="font-size: 3rem; opacity: 0.2"
+              ></i>
+              <span>Click "Build Matrix" to generate traceability links</span>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+    <script>
+      /* ────────────────────────────────────────────────────────────────────────
+       ArchTech RAG v3.0 — Frontend
+    ──────────────────────────────────────────────────────────────────────── */
+
+      // Init Mermaid
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "default",
+        securityLevel: "loose",
+      });
+
+      marked.setOptions({ breaks: true, gfm: true });
+
+      const PROTOCOLS = [
+        "uart",
+        "usart",
+        "spi",
+        "i2c",
+        "can",
+        "rs422",
+        "rs232",
+        "pcie",
+        "pci",
+        "jtag",
+        "adc",
+        "dac",
+        "ethernet",
+      ];
+      const CHAIN_TYPES = ["SyRS", "HRS", "SRS", "SDD"];
+
+      // ── State ────────────────────────────────────────────────────────────────
+      let requirements = [];
+      let selectedIds = new Set();
+      let activeKwFilter = null;
+      let chainDocs = {}; // { SyRS: md, HRS: md, ... }
+      let activeChainDoc = null;
+      let docsGenerated = 0;
+      let currentMd = "";
+
+      // ── Helpers ──────────────────────────────────────────────────────────────
+      const $ = (id) => document.getElementById(id);
+      const el = (tag, attrs = {}, ...children) => {
+        const e = document.createElement(tag);
+        Object.assign(e, attrs);
+        children.forEach((c) =>
+          e.appendChild(typeof c === "string" ? document.createTextNode(c) : c),
+        );
+        return e;
+      };
+      function toast(msg, type = "info", ms = 3200) {
+        const t = $("toast");
+        t.textContent = msg;
+        t.className = `toast show ${type}`;
+        setTimeout(() => (t.className = "toast"), ms);
+      }
+      function setProgress(cur, total, label = "") {
+        const pct = total ? Math.round((cur / total) * 100) : 0;
+        $("progressWrap").classList.add("visible");
+        $("progressFill").style.width = pct + "%";
+        $("progressPct").textContent = pct + "%";
+        $("progressLabel").textContent = label || `Section ${cur} / ${total}`;
+        if (cur >= total)
+          setTimeout(() => $("progressWrap").classList.remove("visible"), 1200);
+      }
+      function updateStats() {
+        $("stat-reqs").textContent = requirements.length;
+        $("stat-selected").textContent = selectedIds.size;
+        const protos = new Set();
+        requirements
+          .filter((r) => selectedIds.has(r.id))
+          .forEach((r) =>
+            r.keywords.forEach((k) => {
+              if (PROTOCOLS.includes(k.toLowerCase()))
+                protos.add(k.toUpperCase());
+            }),
+          );
+        $("stat-protos").textContent = protos.size
+          ? [...protos].join(", ")
+          : "—";
+        $("stat-docs").textContent = docsGenerated;
+      }
+      function setPipelineStep(type, state) {
+        // state: '' | 'active' | 'done'
+        const el = $(`cp-${type}`);
+        if (!el) return;
+        el.className = "cp-step" + (state ? " " + state : "");
+      }
+
+      // ── Tab switching ────────────────────────────────────────────────────────
+      document.querySelectorAll(".tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          document
+            .querySelectorAll(".tab")
+            .forEach((t) => t.classList.remove("active"));
+          document
+            .querySelectorAll(".tab-content")
+            .forEach((c) => c.classList.remove("active"));
+          tab.classList.add("active");
+          $("tab-" + tab.dataset.tab).classList.add("active");
+        });
+      });
+
+      // ── Browse / Scan ────────────────────────────────────────────────────────
+      $("browseBtn").addEventListener("click", async () => {
+        try {
+          const r = await fetch("/browse-local");
+          const d = await r.json();
+          if (d.path) $("pathInput").value = d.path;
+        } catch {
+          toast("Browse failed — paste path manually", "error");
+        }
+      });
+      $("scanBtn").addEventListener("click", async () => {
+        const path = $("pathInput").value.trim();
+        if (!path) {
+          toast("Enter a file or folder path", "error");
+          return;
+        }
+        const btn = $("scanBtn");
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>Scanning…';
+        btn.disabled = true;
+        setPipelineStep("TechSpec", "active");
+        try {
+          const r = await fetch("/scan", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ folder_path: path }),
+          });
+          const d = await r.json();
+          if (d.status !== "success")
+            throw new Error(d.detail || "Scan failed");
+          setPipelineStep("TechSpec", "done");
+          toast(`✅  Extracted ${d.extracted_count} requirements`, "success");
+          await Promise.all([fetchRequirements(), fetchKeywords()]);
+        } catch (e) {
+          setPipelineStep("TechSpec", "");
+          toast(`Scan failed: ${e.message}`, "error");
+        } finally {
+          btn.innerHTML = '<i class="fas fa-radar"></i>Scan';
+          btn.disabled = false;
+        }
+      });
+
+      // ── Requirements ─────────────────────────────────────────────────────────
+      async function fetchRequirements() {
+        const r = await fetch("/requirements");
+        requirements = await r.json();
+        requirements.sort(
+          (a, b) => (b.priority === "High") - (a.priority === "High"),
+        );
+        renderRequirements();
+        updateStats();
+      }
+      async function fetchKeywords() {
+        const r = await fetch("/keywords");
+        const d = await r.json();
+        const cloud = $("keywordCloud");
+        if (!d.length) {
+          cloud.innerHTML =
+            '<span style="color:var(--muted);font-size:.75rem">No keywords found</span>';
+          return;
+        }
+        cloud.innerHTML = "";
+        d.forEach(([kw, cnt]) => {
+          const chip = el(
+            "span",
+            { className: "kw-chip", title: `${cnt} occurrences` },
+            `${kw} (${cnt})`,
+          );
+          chip.addEventListener("click", () => filterByKeyword(kw, chip));
+          cloud.appendChild(chip);
+        });
+      }
+      const DOC_TYPE_CLASS = {
+        SyRS: "tag-syrs",
+        HRS: "tag-hrs",
+        SRS: "tag-srs",
+        SDD: "tag-sdd",
+      };
+      function renderRequirements(filter = "") {
+        const list = $("reqList");
+        const lower = filter.toLowerCase();
+        const visible = requirements.filter((r) => {
+          const kMatch = !activeKwFilter || r.keywords.includes(activeKwFilter);
+          const sMatch =
+            !lower ||
+            r.text.toLowerCase().includes(lower) ||
+            r.id.toLowerCase().includes(lower);
+          return kMatch && sMatch;
+        });
+        if (!visible.length) {
+          list.innerHTML =
+            '<div style="padding:20px;text-align:center;color:var(--muted);font-size:.8rem">No requirements match the filter</div>';
+          return;
+        }
+        list.innerHTML = "";
+        visible.forEach((req) => {
+          const item = document.createElement("div");
+          item.className =
+            "req-item" + (selectedIds.has(req.id) ? " selected" : "");
+          item.dataset.id = req.id;
+          const protoTags = req.keywords
+            .filter((k) => PROTOCOLS.includes(k.toLowerCase()))
+            .slice(0, 3)
+            .map((k) => `<span class="tag tag-proto">${k.toUpperCase()}</span>`)
+            .join("");
+          const typeClass = DOC_TYPE_CLASS[req.type] || "tag-normal";
+          item.innerHTML = `
+          <div class="req-check"></div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+              <span class="req-id">${req.id}</span>
+              <div style="display:flex;gap:4px">
+                <span class="tag ${typeClass}">${req.type || "TechSpec"}</span>
+                <span class="tag ${req.priority === "High" ? "tag-high" : "tag-normal"}">${req.priority}</span>
+              </div>
+            </div>
+            <div class="req-text">${req.text.slice(0, 180)}${req.text.length > 180 ? "…" : ""}</div>
+            <div class="req-meta"><span style="font-size:.65rem;color:var(--muted)">p.${req.page}</span>${protoTags}</div>
+          </div>`;
+          item.addEventListener("click", () => toggleReq(req.id, item));
+          list.appendChild(item);
+        });
+      }
+      function toggleReq(id, item) {
+        selectedIds.has(id) ? selectedIds.delete(id) : selectedIds.add(id);
+        item.classList.toggle("selected");
+        updateStats();
+      }
+      $("reqSearch").addEventListener("input", (e) =>
+        renderRequirements(e.target.value),
+      );
+      $("selectAllBtn").addEventListener("click", () => {
+        requirements.forEach((r) => selectedIds.add(r.id));
+        renderRequirements($("reqSearch").value);
+        updateStats();
+      });
+      $("clearAllBtn").addEventListener("click", () => {
+        selectedIds.clear();
+        renderRequirements($("reqSearch").value);
+        updateStats();
+      });
+      function filterByKeyword(kw, chip) {
+        document
+          .querySelectorAll(".kw-chip")
+          .forEach((c) => c.classList.remove("active"));
+        activeKwFilter = activeKwFilter === kw ? null : kw;
+        if (activeKwFilter) chip.classList.add("active");
+        renderRequirements($("reqSearch").value);
+      }
+
+      // ── SSE helper ───────────────────────────────────────────────────────────
+      async function* streamSSE(url, body) {
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const reader = resp.body.getReader();
+        const dec = new TextDecoder();
+        let buf = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop();
+          for (const line of lines) {
+            if (!line.startsWith("data: ")) continue;
+            const raw = line.slice(6).trim();
+            if (raw === "[DONE]") return;
+            try {
+              yield JSON.parse(raw);
+            } catch {}
+          }
+        }
+      }
+
+      // ── Mermaid rendering helper ──────────────────────────────────────────────
+      async function renderDocWithMermaid(md, streaming = false) {
+        const preview = $("docPreview");
+        preview.classList.remove("empty");
+
+        // Convert markdown → HTML via marked
+        let html = marked.parse(md);
+
+        // Replace fenced mermaid blocks with <div class="mermaid"> containers.
+        // marked (GFM mode) emits: <pre><code class="language-mermaid">…</code></pre>
+        html = html.replace(
+          /<pre><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/gi,
+          (_, code) =>
+            `<div class="mermaid" data-mermaid-src="${encodeURIComponent(decodeHTMLEntities(code.trim()))}">${decodeHTMLEntities(code.trim())}</div>`,
+        );
+
+        preview.innerHTML =
+          html + (streaming ? '<span class="stream-cursor"></span>' : "");
+
+        // ── Render each Mermaid node individually so one bad diagram
+        //    never breaks the rest of the document. ──────────────────
+        const nodes = preview.querySelectorAll(".mermaid");
+        for (const node of nodes) {
+          try {
+            await mermaid.run({ nodes: [node] });
+          } catch (e) {
+            // Replace failed diagram with a visible error badge
+            const src = node.getAttribute("data-mermaid-src") || "";
+            node.innerHTML =
+              `<div style="background:#fff8e1;border:1px solid #f59e0b;border-radius:6px;` +
+              `padding:10px 14px;font-size:.78rem;color:#92400e;">` +
+              `<strong>⚠ Diagram render error</strong><br>` +
+              `<span style="color:#78350f;">${e.message ? e.message.slice(0, 120) : "Invalid Mermaid syntax"}</span>` +
+              `</div>`;
+            console.warn("Mermaid render error:", e);
+          }
+        }
+
+        if (streaming) preview.scrollTop = preview.scrollHeight;
+      }
+
+      function decodeHTMLEntities(text) {
+        const ta = document.createElement("textarea");
+        ta.innerHTML = text;
+        return ta.value;
+      }
+
+      function showDocControls(title) {
+        $("docTitle").textContent = title;
+        $("copyBtn").style.display =
+          $("downloadBtn").style.display =
+          $("printBtn").style.display =
+            "";
+      }
+
+      // ── Single document generation ────────────────────────────────────────────
+      $("genBtn").addEventListener("click", generateSingle);
+      async function generateSingle() {
+        if (!selectedIds.size) {
+          toast("Select at least one requirement", "error");
+          return;
+        }
+        const type = $("templateType").value;
+        const btn = $("genBtn");
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>Generating…';
+        btn.disabled = true;
+        $("chainTabs").classList.remove("visible");
+        currentMd = "";
+        await renderDocWithMermaid("", true);
+        $("progressWrap").classList.add("visible");
+        setPipelineStep(type, "active");
+        try {
+          for await (const evt of streamSSE("/generate-document-stream", {
+            requirement_ids: [...selectedIds],
+            user_query: $("userQuery").value,
+            template_type: type,
+          })) {
+            if (evt.error) throw new Error(evt.error);
+            if (evt.done) break;
+            currentMd += (currentMd ? "\n\n" : "") + evt.content;
+            await renderDocWithMermaid(currentMd, true);
+            setProgress(
+              evt.section_num,
+              evt.total,
+              `${evt.heading.slice(0, 50)} (${evt.section_num}/${evt.total})`,
+            );
+          }
+          await renderDocWithMermaid(currentMd, false);
+          showDocControls(`${type} Document`);
+          setPipelineStep(type, "done");
+          docsGenerated++;
+          updateStats();
+          toast(
+            `✅  ${type} generated (${currentMd.split("\n").length} lines)`,
+            "success",
+          );
+        } catch (e) {
+          setPipelineStep(type, "");
+          toast("Generation failed: " + e.message, "error");
+          $("docPreview").classList.add("empty");
+          $("docPreview").innerHTML =
+            '<i class="fas fa-triangle-exclamation" style="font-size:3rem;opacity:.3;display:block;margin-bottom:8px"></i><span>Generation failed — check server logs</span>';
+        } finally {
+          btn.innerHTML = '<i class="fas fa-play"></i>Generate';
+          btn.disabled = false;
+        }
+      }
+
+      // ── Full chain generation (uses /generate-chain-stream) ──────────────────
+      $("chainBtn").addEventListener("click", generateChain);
+      async function generateChain() {
+        if (!selectedIds.size) {
+          toast("Select at least one requirement", "error");
+          return;
+        }
+        const btn = $("chainBtn");
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>Chaining…';
+        btn.disabled = true;
+        chainDocs = {};
+        $("chainTabs").classList.add("visible");
+        document
+          .querySelectorAll(".chain-tab")
+          .forEach((t) => t.classList.remove("done", "active"));
+        CHAIN_TYPES.forEach((t) => setPipelineStep(t, ""));
+        let currentDocType = null;
+        let docBuffer = {};
+        CHAIN_TYPES.forEach((t) => (docBuffer[t] = ""));
+        let isFirst = true;
+
+        try {
+          for await (const evt of streamSSE("/generate-chain-stream", {
+            requirement_ids: [...selectedIds],
+            user_query: $("userQuery").value,
+          })) {
+            if (evt.all_done) break;
+            if (evt.error) throw new Error(evt.error);
+
+            const dtype = evt.doc_type;
+
+            // Phase start
+            if (dtype !== currentDocType) {
+              currentDocType = dtype;
+              const ctab = document.querySelector(
+                `.chain-tab[data-doc="${dtype}"]`,
+              );
+              if (ctab) {
+                document
+                  .querySelectorAll(".chain-tab")
+                  .forEach((t) => t.classList.remove("active"));
+                ctab.classList.add("active");
+              }
+              setPipelineStep(dtype, "active");
+            }
+
+            // Phase done
+            if (evt.chain_phase_done) {
+              chainDocs[dtype] = docBuffer[dtype];
+              const ctab = document.querySelector(
+                `.chain-tab[data-doc="${dtype}"]`,
+              );
+              if (ctab) {
+                ctab.classList.remove("active");
+                ctab.classList.add("done");
+              }
+              setPipelineStep(dtype, "done");
+              docsGenerated++;
+              updateStats();
+              toast(`✅  ${dtype} complete`, "success", 1800);
+              // Show first doc immediately when SyRS finishes
+              if (isFirst) {
+                isFirst = false;
+                activeChainDoc = dtype;
+                await renderDocWithMermaid(chainDocs[dtype], false);
+                showDocControls(`${dtype} Document (chain)`);
+              }
+              continue;
+            }
+
+            if (!evt.done) {
+              docBuffer[dtype] +=
+                (docBuffer[dtype] ? "\n\n" : "") + (evt.content || "");
+              // Live preview first doc only to avoid thrashing
+              if (dtype === (activeChainDoc || CHAIN_TYPES[0])) {
+                currentMd = docBuffer[dtype];
+                await renderDocWithMermaid(currentMd, true);
+              }
+              setProgress(
+                evt.section_num,
+                evt.total,
+                `[${dtype}] ${(evt.heading || "").slice(0, 40)} (${evt.section_num}/${evt.total})`,
+              );
+            }
+          }
+        } catch (e) {
+          toast("Chain generation error: " + e.message, "error");
+        }
+
+        btn.innerHTML = '<i class="fas fa-link"></i>Full Chain';
+        btn.disabled = false;
+        toast("✅  Full document chain complete!", "success", 4000);
+      }
+
+      // Chain tab switching
+      document.querySelectorAll(".chain-tab").forEach((t) => {
+        t.addEventListener("click", () => {
+          const dtype = t.dataset.doc;
+          if (!chainDocs[dtype]) return;
+          document
+            .querySelectorAll(".chain-tab")
+            .forEach((x) =>
+              x.classList.toggle("active", x.dataset.doc === dtype),
+            );
+          activeChainDoc = dtype;
+          currentMd = chainDocs[dtype] || "";
+          renderDocWithMermaid(currentMd, false);
+          showDocControls(`${dtype} Document`);
+        });
+      });
+
+      // Doc action buttons
+      $("copyBtn").addEventListener("click", () => {
+        navigator.clipboard
+          .writeText(currentMd)
+          .then(() => toast("Copied to clipboard", "success"));
+      });
+      $("downloadBtn").addEventListener("click", () => {
+        if (!currentMd) return;
+        const type = activeChainDoc || $("templateType").value;
+        const blob = new Blob([currentMd], { type: "text/markdown" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `${type}_Document.md`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        toast(`Downloaded ${type}_Document.md`, "success");
+      });
+      $("printBtn").addEventListener("click", () => {
+        if (!currentMd) return;
+        const win = window.open("", "_blank");
+        win.document.write(`<!DOCTYPE html><html><head><meta charset="UTF-8">
+        <title>ArchTech Document</title>
+        <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"><\/script>
+        <style>
+          body{font-family:Georgia,serif;max-width:860px;margin:40px auto;padding:0 20px;color:#111;line-height:1.7}
+          h1{font-size:1.8rem;border-bottom:2px solid #333;padding-bottom:.4rem}
+          h2{font-size:1.3rem;margin-top:2rem;color:#222}h3{font-size:1.1rem;margin-top:1.6rem;color:#333}
+          table{width:100%;border-collapse:collapse;margin:1rem 0;font-size:.9rem}
+          th{background:#f4f4f4;padding:8px;border:1px solid #ccc;font-weight:bold}td{padding:7px 8px;border:1px solid #ddd}
+          code{background:#f0f0f0;padding:1px 4px;border-radius:3px;font-size:.85rem}
+          pre{background:#1e1e1e;color:#d4d4d4;padding:16px;border-radius:6px;overflow:auto}
+          .mermaid{text-align:center;margin:1rem 0}
+          @media print{body{margin:0}}
+        </style></head><body>
+        ${marked.parse(currentMd).replace(/<pre><code class="language-mermaid">([\s\S]*?)<\/code><\/pre>/gi, (_, c) => `<div class="mermaid">${c.trim()}</div>`)}
+        <script>mermaid.initialize({startOnLoad:true,theme:'default'});<\/script>
+        </body></html>`);
+        win.document.close();
+        setTimeout(() => win.print(), 1000);
+      });
+
+      // ── Code generation ───────────────────────────────────────────────────────
+      $("codeGenBtn").addEventListener("click", async () => {
+        if (!selectedIds.size) {
+          toast("Select requirements first", "error");
+          return;
+        }
+        const btn = $("codeGenBtn");
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>Generating…';
+        btn.disabled = true;
+        try {
+          const r = await fetch("/generate-code", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ requirement_ids: [...selectedIds] }),
+          });
+          const d = await r.json();
+          renderCodeResults(d.generated || []);
+          if (d.generated?.length)
+            toast(
+              `✅  Generated ${d.generated.length} file pair(s)`,
+              "success",
+            );
+          else toast("No protocol-specific requirements found", "info");
+        } catch (e) {
+          toast("Code generation failed: " + e.message, "error");
+        } finally {
+          btn.innerHTML = '<i class="fas fa-bolt"></i>Generate Code';
+          btn.disabled = false;
+        }
+      });
+
+      function renderCodeResults(generated) {
+        const panel = $("codePanel");
+        if (!generated.length) {
+          panel.innerHTML = `<div class="code-placeholder"><i class="fas fa-triangle-exclamation" style="font-size:2rem;opacity:.3"></i><span>No code generated. Select requirements that include protocol keywords (UART, SPI, I²C, CAN, RS422, ADC…).</span></div>`;
+          return;
+        }
+        panel.innerHTML = "";
+        generated.forEach((f) => {
+          const card = document.createElement("div");
+          card.className = "code-card";
+          const headerContent = escHtml(
+            f.header_content || "// No header content",
+          );
+          const sourceContent = escHtml(
+            f.source_content || "// No source content",
+          );
+          card.innerHTML = `
+          <div class="code-card-header">
+            <div class="code-card-title">
+              <i class="fas fa-file-code" style="color:var(--cyan)"></i>
+              <span>${f.requirement_id}</span>
+              <span class="proto-badge">${f.protocol}</span>
+            </div>
+            <div style="display:flex;gap:6px">
+              <button class="btn btn-ghost btn-sm copy-code-btn" title="Copy"><i class="fas fa-copy"></i></button>
+              <button class="btn btn-ghost btn-sm download-code-btn" title="Download files"><i class="fas fa-download"></i></button>
+            </div>
+          </div>
+          <div class="code-file-tabs">
+            <span class="code-file-tab active" data-file="header">${f.header_file}</span>
+            <span class="code-file-tab" data-file="source">${f.source_file}</span>
+          </div>
+          <div class="code-body">
+            <pre id="code-h-${f.requirement_id}-${f.protocol}">${headerContent}</pre>
+            <pre id="code-s-${f.requirement_id}-${f.protocol}" style="display:none">${sourceContent}</pre>
+          </div>`;
+          card.querySelectorAll(".code-file-tab").forEach((tab) => {
+            tab.addEventListener("click", () => {
+              card
+                .querySelectorAll(".code-file-tab")
+                .forEach((t) => t.classList.remove("active"));
+              tab.classList.add("active");
+              const which = tab.dataset.file;
+              card.querySelector(
+                `#code-h-${f.requirement_id}-${f.protocol}`,
+              ).style.display = which === "header" ? "" : "none";
+              card.querySelector(
+                `#code-s-${f.requirement_id}-${f.protocol}`,
+              ).style.display = which === "source" ? "" : "none";
+            });
+          });
+          card.querySelector(".copy-code-btn").addEventListener("click", () => {
+            const which = card.querySelector(".code-file-tab.active").dataset
+              .file;
+            navigator.clipboard
+              .writeText(
+                which === "header" ? f.header_content : f.source_content,
+              )
+              .then(() => toast("Code copied", "success"));
+          });
+          card
+            .querySelector(".download-code-btn")
+            .addEventListener("click", () => {
+              [
+                { name: f.header_file, content: f.header_content },
+                { name: f.source_file, content: f.source_content },
+              ].forEach(({ name, content }) => {
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(
+                  new Blob([content], { type: "text/plain" }),
+                );
+                a.download = name;
+                a.click();
+                URL.revokeObjectURL(a.href);
+              });
+              toast(
+                `Downloaded ${f.header_file} + ${f.source_file}`,
+                "success",
+              );
+            });
+          panel.appendChild(card);
+        });
+      }
+      function escHtml(s) {
+        return s
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;");
+      }
+
+      // ── Traceability ──────────────────────────────────────────────────────────
+      $("traceBtn").addEventListener("click", async () => {
+        const btn = $("traceBtn");
+        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>Building…';
+        btn.disabled = true;
+        try {
+          const r = await fetch("/traceability", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ requirement_ids: [...selectedIds] }),
+          });
+          const d = await r.json();
+          renderTraceability(d);
+        } catch (e) {
+          toast("Traceability failed: " + e.message, "error");
+        } finally {
+          btn.innerHTML = '<i class="fas fa-network-wired"></i>Build Matrix';
+          btn.disabled = false;
+        }
+      });
+
+      const LINK_TAG_ICONS = { downstream: "↓", upstream: "↑", peer: "↔" };
+      const TYPE_COLORS = {
+        TechSpec: "#94a3b8",
+        SyRS: "#22d3ee",
+        HRS: "#fbbf24",
+        SRS: "#10b981",
+        SDD: "#6366f1",
+      };
+
+      function renderTraceability(data) {
+        const panel = $("tracePanel");
+        const matrix = data.traceability_matrix || {};
+        const ids = Object.keys(matrix);
+        if (!ids.length) {
+          panel.innerHTML =
+            '<div class="code-placeholder"><span>No traceability links found. Try scanning more requirements, or lower selection.</span></div>';
+          return;
+        }
+
+        // Type summary pills
+        const summary = data.type_summary || {};
+        const pillsHtml = Object.entries(summary)
+          .map(([type, info]) => {
+            const col = TYPE_COLORS[type] || "#94a3b8";
+            return `<span class="trace-type-pill" style="color:${col};border-color:${col};background:${col}18">
+          ${type}: ${info.linked}/${info.count} linked
+        </span>`;
+          })
+          .join("");
+
+        const statsHtml = `
+        <div class="trace-header">
+          <span style="font-size:.85rem;font-weight:600">Traceability Matrix</span>
+          <div style="display:flex;gap:16px;font-size:.78rem;color:var(--muted)">
+            <span><strong style="color:var(--text)">${data.total_requirements}</strong> reqs</span>
+            <span><strong style="color:var(--cyan)">${data.total_trace_links}</strong> links</span>
+          </div>
+        </div>
+        <div class="trace-chain-summary">${pillsHtml}</div>
+        <div style="font-size:.72rem;color:var(--muted);margin-bottom:12px">
+          <span style="color:var(--green)">↓ downstream</span> &nbsp;
+          <span style="color:var(--red)">↑ upstream</span> &nbsp;
+          <span style="color:var(--primary)">↔ peer</span>
+        </div>`;
+
+        const rows = ids
+          .map((id) => {
+            const links = matrix[id] || [];
+            const reqData = requirements.find((r) => r.id === id);
+            const reqType = reqData?.type || "";
+            const typeCol = TYPE_COLORS[reqType] || "#94a3b8";
+            if (!links.length) {
+              return `<tr><td><code style="font-size:.72rem;color:${typeCol}">${id}</code><br><span style="font-size:.65rem;color:var(--muted)">${reqType}</span></td><td colspan="4" style="color:var(--muted);font-size:.78rem">No links (unique or isolated)</td></tr>`;
+            }
+            return links
+              .map((lk, i) => {
+                const barW = Math.round(lk.trace_strength * 60);
+                const linkClass = lk.link_tag || "peer";
+                const linkIcon = LINK_TAG_ICONS[linkClass] || "↔";
+                const linkedCol = TYPE_COLORS[lk.linked_type] || "#94a3b8";
+                return `<tr>
+            ${
+              i === 0
+                ? `<td rowspan="${links.length}" style="vertical-align:top;border-right:2px solid ${typeCol}20">
+              <code style="font-size:.7rem;color:${typeCol}">${id}</code>
+              <br><span style="font-size:.62rem;color:var(--muted)">${reqType}</span>
+            </td>`
+                : ""
+            }
+            <td>
+              <span class="trace-link ${linkClass}" title="${lk.link_tag}">${linkIcon} ${lk.linked_to}</span>
+              <span style="font-size:.65rem;color:${linkedCol};margin-left:4px">${lk.linked_type}</span>
+            </td>
+            <td style="font-size:.72rem;color:var(--muted)">${lk.common_keywords.join(", ")}</td>
+            <td>
+              <div style="display:flex;align-items:center;gap:6px">
+                <span class="strength-bar" style="width:${barW}px"></span>
+                <span style="font-size:.7rem;color:var(--muted)">${(lk.trace_strength * 100).toFixed(0)}%</span>
+              </div>
+            </td>
+            <td style="font-size:.7rem;color:var(--muted)">${lk.linked_priority}</td>
+          </tr>`;
+              })
+              .join("");
+          })
+          .join("");
+
+        panel.innerHTML = `
+        ${statsHtml}
+        <div class="trace-table-wrap">
+          <table class="trace-table">
+            <thead><tr>
+              <th>Requirement</th><th>Linked To</th>
+              <th>Shared Keywords</th><th>Link Strength</th><th>Priority</th>
+            </tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>`;
+      }
+
+      // ── Initial load ──────────────────────────────────────────────────────────
+      (async () => {
+        try {
+          await fetchRequirements();
+          if (requirements.length) await fetchKeywords();
+        } catch {}
+      })();
+
+      console.log(
+        "✅ ArchTech RAG v3.0 loaded — chain-streaming + Mermaid active",
+      );
+    </script>
+  </body>
+</html>
