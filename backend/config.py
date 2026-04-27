@@ -19,8 +19,6 @@ CHROMA_DIR  = BASE_DIR / "chroma_db"
 # ─── Model Paths ─────────────────────────────────────────────────────────────
 MODEL_BASE_DIR = BASE_DIR / "models"
 EMBEDDING_MODEL_PATH = MODEL_BASE_DIR / "embedding"
-DOCUMENT_MODEL_PATH  = MODEL_BASE_DIR / "llm" / "google_gemma-3-4b-it-Q4_K_M.gguf"
-CODE_MODEL_PATH      = MODEL_BASE_DIR / "llm" / "qwen2.5-7b-instruct-q3_k_m.gguf"
 
 # ─── Operational Settings ────────────────────────────────────────────────────
 API_HOST = "127.0.0.1"

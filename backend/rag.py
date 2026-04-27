@@ -15,6 +15,17 @@ from chromadb.utils import embedding_functions
 import json
 from pathlib import Path
 from collections import Counter, defaultdict
+import pdfplumber
+
+# ─── Global Configuration ───────────────────────────────────────────────────
+import os
+os.environ["ANONYMIZED_TELEMETRY"] = "False"
+
+# Load dictionaries from warehouse
+warehouse_path = Path(__file__).parent.parent / "warehouse"
+
+with open(warehouse_path / "lists.json", "r") as f:
+    warehouse_lists = json.load(f)
 
 from config import REQ_DIR, EMBEDDING_MODEL_PATH as LOCAL_EMBEDDING_MODEL, CHROMA_DIR
 
@@ -26,16 +37,17 @@ _EF = embedding_functions.SentenceTransformerEmbeddingFunction(
     model_name=str(LOCAL_EMBEDDING_MODEL)
 )
 
-def _get_collection():
+def _get_collection(name="requirements"):
     return chroma_client.get_or_create_collection(
-        name="requirements",
+        name=name,
         embedding_function=_EF,
     )
 
-collection = _get_collection()
+collection = _get_collection("requirements")
+warehouse_collection = _get_collection("knowledge_warehouse")
 
 # Document chain order
-CHAIN_ORDER = ["TechSpec", "SyRS", "HRS", "SRS", "SDD"]
+CHAIN_ORDER = warehouse_lists["chain_types"]
 CHAIN_INDEX  = {t: i for i, t in enumerate(CHAIN_ORDER)}
 
 
@@ -71,6 +83,7 @@ def index_requirements() -> None:
             texts.append(data["text"])
             metadatas.append({
                 "type":     data.get("type", "TechSpec"),
+                "category": data.get("category", "Functional"),
                 "source":   data.get("source", "Unknown"),
                 "page":     int(data.get("page", 0)),
                 "keywords": keywords_str,
@@ -84,6 +97,80 @@ def index_requirements() -> None:
         print(f"✅ Indexed {len(ids)} requirements.")
     else:
         print("⚠️  No requirements found to index.")
+
+
+def index_warehouse() -> None:
+    """
+    Indexes files in warehouse/knowledge/ into the warehouse_collection.
+    Supports .pdf, .docx, .md, .txt.
+    """
+    global warehouse_collection
+    KNOWLEDGE_DIR = Path("warehouse/knowledge")
+    KNOWLEDGE_DIR.mkdir(parents=True, exist_ok=True)
+
+    try:
+        chroma_client.delete_collection("knowledge_warehouse")
+        print("🗑️  Cleared warehouse collection.")
+    except Exception:
+        pass
+    
+    warehouse_collection = _get_collection("knowledge_warehouse")
+    
+    ids, texts, metadatas = [], [], []
+    supported = ['.pdf', '.docx', '.md', '.txt']
+    
+    for f in KNOWLEDGE_DIR.rglob("*"):
+        if f.suffix.lower() not in supported:
+            continue
+        
+        print(f"  🔍 Processing warehouse doc: {f.name}")
+        try:
+            # Simple extraction for warehouse
+            content = ""
+            if f.suffix.lower() == '.pdf':
+                with pdfplumber.open(f) as pdf:
+                    content = "\n".join([p.extract_text() or "" for p in pdf.pages])
+            elif f.suffix.lower() == '.docx':
+                from docx import Document
+                doc = Document(f)
+                content = "\n".join([p.text for p in doc.paragraphs])
+            else:
+                content = f.read_text(encoding='utf-8')
+
+            # Chunking (approx 1000 chars)
+            chunks = [content[i:i+1000] for i in range(0, len(content), 800)]
+            for i, chunk in enumerate(chunks):
+                if len(chunk.strip()) < 50: continue
+                chunk_id = f"WH-{f.stem}-{i}"
+                ids.append(chunk_id)
+                texts.append(chunk)
+                metadatas.append({"source": f.name, "chunk": i})
+        except Exception as e:
+            print(f"  ⚠️ Warehouse error {f.name}: {e}")
+
+    if ids:
+        warehouse_collection.add(documents=texts, ids=ids, metadatas=metadatas)
+        print(f"✅ Indexed {len(ids)} warehouse chunks.")
+
+
+def search_warehouse(query: str, top_k: int = 3) -> list[dict]:
+    """Search for relevant chunks in the knowledge warehouse."""
+    if warehouse_collection.count() == 0:
+        return []
+    
+    results = warehouse_collection.query(
+        query_texts=[query],
+        n_results=top_k
+    )
+    
+    out = []
+    if results["ids"][0]:
+        for i in range(len(results["ids"][0])):
+            out.append({
+                "text": results["documents"][0][i],
+                "source": results["metadatas"][0][i]["source"]
+            })
+    return out
 
 
 def get_global_keywords():
@@ -233,14 +320,41 @@ def get_traceability(selected_ids: list[str] = None) -> dict:
         if traceability_matrix.get(req_id):
             type_summary[t]["linked"] += 1
 
+    # Flatten requirements for easier processing in frontend/excel
+    requirements_list = []
+    for req_id, info in req_data.items():
+        requirements_list.append({
+            "id": req_id,
+            **info
+        })
+
     return {
-        "traceability_matrix": traceability_matrix,
-        "total_requirements":  len(req_data),
-        "total_trace_links":   total_links,
-        "type_summary":        dict(type_summary),
-        "supported_chain":     ["TechSpec", "SyRS", "HRS", "SRS", "SDD"],
-        "note": (
-            "Links built on shared keywords (threshold ≥ 1). "
-            "link_tag: downstream = child-doc, upstream = parent-doc, peer = same-level."
-        ),
+        "matrix": traceability_matrix,
+        "requirements": requirements_list,
+        "total_requirements": len(req_data),
+        "total_trace_links": total_links,
+        "type_summary": dict(type_summary),
+        "supported_chain": ["TechSpec", "SyRS", "HRS", "SRS", "SDD"],
+        "note": "link_tag: downstream = child-doc, upstream = parent-doc, peer = same-level."
     }
+
+def list_warehouse_files() -> list[dict]:
+    """Returns metadata for all files in the warehouse/knowledge directory."""
+    KNOWLEDGE_DIR = Path("warehouse/knowledge")
+    if not KNOWLEDGE_DIR.exists():
+        return []
+    
+    files = []
+    import time
+    # Import locally to avoid potential circular dependency if needed
+    for f in KNOWLEDGE_DIR.rglob("*"):
+        if f.is_file():
+            # Filter for supported types
+            if f.suffix.lower() in ['.pdf', '.docx', '.md', '.txt']:
+                files.append({
+                    "name": f.name,
+                    "size": f.stat().st_size,
+                    "modified": time.ctime(f.stat().st_mtime),
+                    "type": f.suffix[1:].upper() if f.suffix else "UNKNOWN"
+                })
+    return files

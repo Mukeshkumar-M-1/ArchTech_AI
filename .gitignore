@@ -44,4 +44,5 @@ Thumbs.db
 
 # Models (too large for git)
 models/llm/*.gguf
-models/embedding/
+# models/embedding/
+API_Control.py

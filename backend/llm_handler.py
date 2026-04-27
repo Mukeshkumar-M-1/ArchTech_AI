@@ -8,7 +8,7 @@ Fixes applied:
 
   2. TABLE GENERATION — Table sections now:
        • Pass the FULL template content (no 900-char snip) so rows are not cut.
-       • Use max_tokens=1100 (up from 700) so long tables are not truncated.
+       • Use max_tokens=1024 (up from 700) so long tables are not truncated.
        • Have explicit instructions: "Output ONLY the filled markdown table."
 
   3. MERMAID / DIAGRAM GENERATION — Three improvements:
@@ -28,53 +28,44 @@ Fixes applied:
      and any echoed heading / preamble is stripped in post-processing.
 """
 
-from llama_cpp import Llama
+from openai import AsyncOpenAI
 from pathlib import Path
-import os, re, time, json
+from markdown_it import MarkdownIt
+import os, re, asyncio, time, json
 
-from config import DOCUMENT_MODEL_PATH, CODE_MODEL_PATH, TEMPLATE_DIR
+from config import TEMPLATE_DIR
+from rag import search_warehouse
 
 _document_llm = None
 _code_llm     = None
 
+# Type alias for OpenAI client
+OpenAI_API = AsyncOpenAI
 
-def get_document_llm() -> Llama | None:
+# ─── Protocol detection ───────────────────────────────────────────────────────
+# Load dictionaries from warehouse
+warehouse_path = Path(__file__).parent.parent / "warehouse"
+
+with open(warehouse_path / "dicts.json", "r") as f:
+    warehouse_dicts = json.load(f)
+
+def get_document_llm():
     global _document_llm
     if _document_llm is None:
-        if not os.path.exists(DOCUMENT_MODEL_PATH):
-            print(f"⚠️  Document model not found: {DOCUMENT_MODEL_PATH}")
-            return None
-        print("⏳ Loading document model (Gemma)…")
-        _document_llm = Llama(
-            model_path=str(DOCUMENT_MODEL_PATH),
-            n_ctx=4096,
-            n_threads=4,
-            n_batch=256,
-            verbose=False,
+        _document_llm = AsyncOpenAI(
+            api_key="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",
+            base_url="https://integrate.api.nvidia.com/v1"
         )
-        print("✅ Document model ready")
     return _document_llm
 
-get_llm = get_document_llm   # backward-compat alias
 
-
-def get_code_llm() -> Llama | None:
+def get_code_llm():
     global _code_llm
     if _code_llm is None:
-        if not os.path.exists(CODE_MODEL_PATH):
-            print("⚠️  Code model not found, falling back to document model")
-            return get_document_llm()
-        print("⏳ Loading code model (Qwen)…")
-        _code_llm = Llama(
-            model_path=str(CODE_MODEL_PATH),
-            n_ctx=4096,
-            n_threads=4,
-            n_gpu_layers=99,
-            n_batch=256,
-            verbose=False,
-            main_gpu=0,
+        _code_llm = AsyncOpenAI(
+            api_key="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",
+            base_url="https://integrate.api.nvidia.com/v1"
         )
-        print("✅ Code model ready")
     return _code_llm
 
 
@@ -86,117 +77,67 @@ def load_template(template_type: str) -> str:
         return f"# {template_type} Document\n\n<!-- Add content here -->"
     return path.read_text(encoding="utf-8")
 
-
-def _needs_filling(content: str) -> bool:
-    if not content.strip():
-        return False
-    if re.search(r"<!--.+?-->", content, re.DOTALL):
-        return True
-    if re.search(r"\\?<[A-Z][^>]{2,40}>", content):
-        return True
-    if re.search(r"\|\s{0,6}\|", content):
-        return True
-    for marker in ("[Content", "Add ", "Insert ", "Describe ", "Specify "):
-        if marker in content:
-            return True
-    return False
-
-
 def parse_template_sections(template: str) -> list[dict]:
-    """
-    Parses a Markdown template into logical sections based on ATX-style headings (# to ####).
+    md =  MarkdownIt("gfm-like", {"linkify": False})
+    tokens = md.parse(template)
 
-    Structure of a section dictionary:
-        - heading (str): The raw heading line (e.g., "## System Overview").
-        - heading_text (str): The text content of the heading (e.g., "System Overview").
-        - level (int): Heading level (1-4). 0 for preamble.
-        - content (str): The body text of the section.
-        - needs_filling (bool): True if the section contains placeholders like <!-- --> or <...>.
+    sections = []
+    current = None
+    current_level = 0
 
-    Args:
-        template (str): The raw markdown string loaded from a template file.
+    for token in tokens:
 
-    Returns:
-        list[dict]: Ordered list of section objects.
-    """
-    lines    = template.split("\n")
-    sections: list[dict] = []
-    current: dict | None  = None
-
-    # Capture any text that appears BEFORE the first heading
-    preamble_buf: list[str] = []
-    first_heading_seen = False
-
-    for line in lines:
-        m = re.match(r"^(#{1,4})\s+(.+)", line)
-        if m:
-            if not first_heading_seen:
-                # Save preamble if non-trivial
-                preamble = "\n".join(preamble_buf).strip()
-                if preamble:
-                    sections.append({
-                        "heading":       "",
-                        "heading_text":  "",
-                        "level":         0,
-                        "content":       preamble,
-                        "needs_filling": _needs_filling(preamble),
-                    })
-                first_heading_seen = True
-
-            if current is not None:
-                current["content"]       = "\n".join(current["_buf"]).strip()
-                current["needs_filling"] = _needs_filling(current["content"])
-                del current["_buf"]
+        if token.type == "heading_open":
+            if current:
+                # finalize previous section
+                current["content"] = "\n".join(current["content"]).strip()
                 sections.append(current)
-            current = {
-                "heading":      line,
-                "heading_text": m.group(2).strip(),
-                "level":        len(m.group(1)),
-                "_buf":         [],
-            }
-        elif current is not None:
-            current["_buf"].append(line)
-        else:
-            preamble_buf.append(line)
 
-    if current is not None:
-        current["content"]       = "\n".join(current["_buf"]).strip()
-        current["needs_filling"] = _needs_filling(current["content"])
-        del current["_buf"]
+            current_level = int(token.tag[1])
+
+            current = {
+                "level": current_level,
+                "heading": "",              
+                "heading_text": "",
+                "content": [],
+                "has_table": False,
+                "has_list": False,
+                "needs_filling": True       
+            }
+
+        elif token.type == "inline" and current and not current["heading_text"]:
+            current["heading_text"] = token.content.strip()
+            current["heading"] = "#" * current["level"] + " " + current["heading_text"]
+
+        elif token.type == "table_open":
+            if current:
+                current["has_table"] = True
+
+        elif token.type in ("bullet_list_open", "ordered_list_open"):
+            if current:
+                current["has_list"] = True
+
+        elif current:
+            # Only add meaningful content
+            if token.type == "inline":
+                current["content"].append(token.content)
+
+    if current:
+        current["content"] = "\n".join(current["content"]).strip()
         sections.append(current)
 
     return sections
 
-
 # ─── Document-type guidance (used to keep chain docs distinct) ────────────────
 
-_DOC_GUIDANCE: dict[str, str] = {
-    "SyRS": (
-        "system-level requirements: overall system architecture, hardware/software partitioning, "
-        "system interfaces, environmental requirements, and high-level performance specifications"
-    ),
-    "HRS": (
-        "hardware requirements: PCB/FPGA/CPLD specs, electrical interfaces, component selection, "
-        "power budget, connector pinouts, ADC/DAC channels, mechanical dimensions, and FAT/demo validation"
-    ),
-    "SRS": (
-        "software requirements: functional requirements, non-functional requirements, software interfaces, "
-        "driver APIs, RTOS/BSP requirements, communication protocol handling, and software test plans"
-    ),
-    "SDD": (
-        "software design: module decomposition, class/function design, state machines, "
-        "data-flow diagrams, test procedures, and design decisions"
-    ),
-}
+_DOC_GUIDANCE = warehouse_dicts["document_guidance"]
 
 
 # ─── Heading deduplication ────────────────────────────────────────────────────
 
 def _strip_leading_heading(body: str, heading_text: str) -> str:
     """
-    Remove a heading line from the START of an LLM response when the model
-    echoes back the section heading despite being told not to.
-    Checks the first 4 non-blank lines.
+    Remove a heading line from the START of an LLM response.
     """
     if not heading_text:
         return body
@@ -206,21 +147,18 @@ def _strip_leading_heading(body: str, heading_text: str) -> str:
     stripped_already = False
     for i, line in enumerate(lines):
         if i < 4 and not stripped_already:
-            # Match markdown headings or plain heading echoes
             candidate = line.lstrip("#").strip().lower()
             if candidate == heading_lower:
                 stripped_already = True
-                continue          # skip this line
+                continue
         new_lines.append(line)
     return "\n".join(new_lines).lstrip("\n").strip()
 
 
 # ─── Diagram / flowchart detection ────────────────────────────────────────────
 
-_DIAGRAM_HEADING_KW  = ["block diagram", "system diagram", "architecture", "fpga block",
-                         "overview diagram", "block level"]
-_FLOWCHART_HEADING_KW = ["test", "validation", "verification", "flow", "flowchart",
-                          "process flow", "atp", "fat", "demo"]
+_DIAGRAM_HEADING_KW = warehouse_dicts["diagram_heading_keywords"]["block_diagram"]
+_FLOWCHART_HEADING_KW = warehouse_dicts["diagram_heading_keywords"]["flowchart"]
 
 
 def _is_diagram_section(section: dict) -> bool:
@@ -247,43 +185,29 @@ _STARTS_WITH_DIGIT = re.compile(r'^(\s*)(\d+)(\w*)\s*(-->|---|==>|-.->)')
 
 
 def _sanitize_mermaid(text: str) -> str:
-    """
-    Make a Mermaid graph safe to parse by the JS renderer:
-      • Strip unsafe characters inside node labels [ ] and ( ).
-      • Prefix node IDs that start with a digit with 'N'.
-      • Ensure the block starts with a valid graph directive.
-    """
     lines = []
     for raw_line in text.split("\n"):
         line = raw_line
-        # Sanitize [ label ] content
         line = re.sub(
             r'\[([^\]]+)\]',
             lambda m: "[" + _MERMAID_UNSAFE.sub("", m.group(1))[:60].strip() + "]",
             line,
         )
-        # Sanitize ( label ) content
         line = re.sub(
             r'\(([^)]+)\)',
             lambda m: "(" + _MERMAID_UNSAFE.sub("", m.group(1))[:60].strip() + ")",
             line,
         )
-        # Fix node IDs that start with digits
         line = _STARTS_WITH_DIGIT.sub(lambda m: f"{m.group(1)}N{m.group(2)}{m.group(3)} {m.group(4)}", line)
         lines.append(line)
 
     result = "\n".join(lines).strip()
-    # Guarantee a valid graph directive
     if not re.match(r"^\s*(graph|flowchart)\s+(TD|LR|TB|BT|RL)", result):
         result = "graph TD\n" + result
     return result
 
 
 def _fallback_mermaid(reqs: list[dict], heading: str) -> str:
-    """
-    Generate a minimal but always-valid Mermaid diagram from keyword data
-    when the LLM output cannot be sanitised into parseable Mermaid.
-    """
     PROTO_KW = {"uart","spi","i2c","can","rs422","rs232","pcie","pci",
                 "adc","dac","jtag","ethernet","usart"}
     protocols: list[str] = []
@@ -311,41 +235,33 @@ def _fallback_mermaid(reqs: list[dict], heading: str) -> str:
 
 # ─── LLM raw call ─────────────────────────────────────────────────────────────
 
-def _call_llm_raw(llm: Llama, prompt: str, max_tokens: int = 500) -> str:
-    try:
-        resp = llm(
-            prompt,
-            max_tokens=max_tokens,
-            temperature=0.05,
-            stop=["<|im_end|>", "<|im_start|>"],
-            echo=False,
-        )
-        return resp["choices"][0]["text"].strip()
-    except Exception as exc:
-        print(f"  LLM raw call error: {exc}")
-        return ""
+async def _call_llm_raw(llm: OpenAI_API, prompt: str, max_tokens: int = 1024) -> str:
+    for attempt in range(3):
+        try:
+            if attempt > 0:
+                await asyncio.sleep(2 * attempt)
+            resp = await llm.chat.completions.create(
+                model="deepseek-ai/deepseek-v4-flash",
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0.5,
+                max_tokens=max_tokens,
+                stop=["<|im_end|>", "<|im_start|>"],
+                stream=False,
+                extra_body={"reasoning": {"effort": "medium"}}
+            )
+            return resp.choices[0].message.content.strip()
+        except Exception as exc:
+            err_msg = str(exc).lower()
+            if any(k in err_msg for k in ("429", "rate limit", "too many requests")):
+                if attempt < 2: continue
+            print(f"  LLM raw call error: {exc}")
+            return ""
+    return ""
 
 
 # ─── Mermaid generation ───────────────────────────────────────────────────────
 
-def generate_mermaid_block(llm: Llama, section_heading: str, reqs: list[dict]) -> str:
-    """
-    Generates a Mermaid 'graph TD' block diagram based on a list of requirements.
-
-    The function handles the full lifecycle of diagram generation:
-        1. Formulates a system prompt for the LLM.
-        2. Sanitizes the raw LLM output (fixing invalid node IDs and labels).
-        3. Validates the output (ensures it contains links).
-        4. Falls back to a deterministic keyword-based diagram if the LLM fails.
-
-    Args:
-        llm (Llama): The loaded Llama-cpp instance.
-        section_heading (str): The heading of the section requesting the diagram.
-        reqs (list[dict]): Requirements to summarize in the diagram.
-
-    Returns:
-        str: A fenced markdown block containing the Mermaid syntax (```mermaid ... ```).
-    """
+async def generate_mermaid_block(llm: OpenAI_API, section_heading: str, reqs: list[dict]) -> str:
     req_lines = "\n".join(f"- {r.get('text', '')}" for r in reqs[:10])
     prompt = (
         "<|im_start|>system\n"
@@ -365,7 +281,7 @@ def generate_mermaid_block(llm: Llama, section_heading: str, reqs: list[dict]) -
         "<|im_start|>assistant\n"
         "graph TD\n"
     )
-    raw = _call_llm_raw(llm, prompt, max_tokens=450)
+    raw = await _call_llm_raw(llm, prompt, max_tokens=1024)
     full = "graph TD\n" + raw if not raw.startswith("graph TD") else raw
     full = re.sub(r"```[a-zA-Z]*\n?", "", full).strip()
     try:
@@ -373,18 +289,13 @@ def generate_mermaid_block(llm: Llama, section_heading: str, reqs: list[dict]) -
     except Exception:
         mermaid = _fallback_mermaid(reqs, section_heading)
 
-    # Validate: must have at least one arrow; otherwise fall back
     if "-->" not in mermaid and "---" not in mermaid:
         mermaid = _fallback_mermaid(reqs, section_heading)
 
     return f"\n```mermaid\n{mermaid}\n```\n"
 
 
-def generate_flowchart_block(llm: Llama, section_heading: str, reqs: list[dict]) -> str:
-    """
-    Generate a Mermaid flowchart TD for test/validation sections (SDD).
-    Sanitises and falls back gracefully.
-    """
+async def generate_flowchart_block(llm: OpenAI_API, section_heading: str, reqs: list[dict]) -> str:
     req_lines = "\n".join(f"- {r.get('text', '')}" for r in reqs[:8])
     prompt = (
         "<|im_start|>system\n"
@@ -403,7 +314,7 @@ def generate_flowchart_block(llm: Llama, section_heading: str, reqs: list[dict])
         "<|im_start|>assistant\n"
         "flowchart TD\n"
     )
-    raw = _call_llm_raw(llm, prompt, max_tokens=500)
+    raw = await _call_llm_raw(llm, prompt, max_tokens=1024)
     full = "flowchart TD\n" + raw if not raw.startswith("flowchart TD") else raw
     full = re.sub(r"```[a-zA-Z]*\n?", "", full).strip()
     try:
@@ -415,31 +326,10 @@ def generate_flowchart_block(llm: Llama, section_heading: str, reqs: list[dict])
 
 # ─── Requirement routing ──────────────────────────────────────────────────────
 
-_DOMAIN_KW: dict[str, list[str]] = {
-    "hardware":      ["processor", "fpga", "cpld", "memory", "flash", "ddr", "pcie", "pci"],
-    "interface":     ["uart", "usart", "spi", "i2c", "can", "rs422", "rs232", "connector",
-                      "pin", "bus", "port", "jtag"],
-    "software":      ["software", "firmware", "driver", "os", "rtos", "bsp", "api",
-                      "application", "boot"],
-    "mechanical":    ["dimension", "weight", "size", "mounting", "cooling", "material",
-                      "mm", "kg", "enclosure"],
-    "environmental": ["temperature", "humidity", "vibration", "shock", "mil-std",
-                      "operating temp", "storage temp"],
-    "power":         ["voltage", "current", "power", "watt", "ampere", "5v", "3.3v", "12v",
-                      "power supply", "dissipation"],
-    "fpga":          ["fpga", "cpld", "hdl", "vhdl", "verilog", "glue logic", "ip core",
-                      "xilinx", "altera", "intel"],
-    "adc_dac":       ["adc", "dac", "analog", "digital", "channel", "resolution", "sample rate"],
-    "validation":    ["test", "validation", "verification", "atp", "qual", "compliance",
-                      "fat", "demo"],
-    "communication": ["protocol", "baud", "data rate", "packet", "frame", "checksum",
-                      "rs422", "rs232", "ethernet"],
-    "traceability":  ["trace", "requirement id", "reference", "section", "mapped"],
-}
+_DOMAIN_KW = warehouse_dicts["domain_keywords"]
 
 
 def route_requirements(reqs: list[dict], heading: str, content: str) -> list[dict]:
-    """Return up to 8 requirements most relevant to the section."""
     if not reqs:
         return []
     ctx    = (heading + " " + content).lower()
@@ -474,93 +364,43 @@ def _strip_md_fences(text: str) -> str:
 
 
 # ─── Section filling ──────────────────────────────────────────────────────────
-
-def fill_section(
-    llm: Llama,
-    section: dict,
-    reqs: list[dict],
-    user_query: str = "",
-    prev_doc_context: str = "",
-    template_type: str = "SyRS",
-) -> str:
-    """
-    Fills a single template section using the LLM and relevant requirements.
-
-    Logic:
-        1. Skips LLM call if 'needs_filling' is False.
-        2. Routes relevant requirements to the section based on keyword overlap.
-        3. Adapts the LLM prompt based on whether the section contains a table or prose.
-        4. Injects context from the previous document in the chain for consistency.
-        5. Strips echoed headings and sanitizes any generated Mermaid diagrams.
-
-    Args:
-        llm (Llama): The document generation LLM.
-        section (dict): The section object from parse_template_sections.
-        reqs (list[dict]): All available requirements for this document.
-        user_query (str, optional): Additional user instructions.
-        prev_doc_context (str, optional): Reference text from the prior document in the chain.
-        template_type (str): The type of document being generated (SyRS, HRS, etc.).
-
-    Returns:
-        str: The filled section content, including the original heading.
-    """
-    heading      = section["heading"]
-    heading_text = section["heading_text"]
-    content      = section["content"]
-
-    # ── Sections that need no LLM filling ─────────────────────────────────────
-    if not section.get("needs_filling"):
-        result = f"{heading}\n\n{content}" if content else heading
-        if heading and _is_diagram_section(section) and reqs:
-            result += generate_mermaid_block(llm, heading_text, reqs)
-        return result
-
-    relevant = route_requirements(reqs, heading, content)
-
-    # ── Sections where we have no relevant requirements ────────────────────────
-    if not relevant:
-        clean  = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL).strip()
-        result = f"{heading}\n\n{clean}" if clean else heading
-        if heading and _is_diagram_section(section):
-            result += generate_mermaid_block(llm, heading_text, reqs[:8] if reqs else [])
-        elif _is_flowchart_section(section, template_type):
-            result += generate_flowchart_block(llm, heading_text, reqs[:8] if reqs else [])
-        return result
-
-    req_lines = "\n".join(
-        f"[{r.get('id','?')}] {r.get('text','')}" for r in relevant[:6]
-    )
-
-    # ── Build task instruction & decide token budget ──────────────────────────
+def _get_prompt_strategy(content: str) -> tuple[str, str, int]:
+    """Determines the LLM task and snippet size based on section content."""
     has_table = bool(re.search(r"\|.+\|", content))
-
+    
     if has_table:
-        # For table sections: send FULL content so rows are never truncated
-        snippet = content
         task = (
             "Fill ALL empty table cells in the markdown table(s) below using data from the "
             "REQUIREMENTS. Output ONLY the completed markdown table(s) — no prose before or "
             "after, no headings. Use | pipe characters for every cell. Keep ALL existing rows "
             "and columns. Do not add or remove rows."
         )
-        max_tok = 1100
-    else:
-        # For prose/comment sections: safe 900-char snip is fine
-        snippet = content[:900] if len(content) > 900 else content
-        task = (
-            "Replace every HTML comment <!-- ... --> with 2–4 sentences of precise technical "
-            "content sourced from the REQUIREMENTS. Replace \\<placeholder\\> tokens with real "
-            "values from the requirements. Preserve all markdown headings, bullets, and bold text."
-        )
-        max_tok = 700
+        return task, content, 1024
+    
+    snippet = content[:900] if len(content) > 900 else content
+    task = (
+        "Replace every HTML comment <!-- ... --> with 2–4 sentences of precise technical "
+        "content sourced from the REQUIREMENTS. Replace \\<placeholder\\> tokens with real "
+        "values from the requirements. Preserve all markdown headings, bullets, and bold text."
+    )
+    return task, snippet, 1024
 
-    # ── Build context block from the previous document ────────────────────────
+def _get_context_blocks(heading_text: str, content: str, prev_doc_context: str) -> tuple[str, str]:
+    """Gathers warehouse hits and relevant slices of previous document context."""
+    # Warehouse Context
+    warehouse_hits = search_warehouse(heading_text + " " + (content[:100] if content else ""), top_k=2)
+    warehouse_block = ""
+    if warehouse_hits:
+        warehouse_block = "\n\nKNOWLEDGE WAREHOUSE REFERENCE (External standards/guides):\n"
+        warehouse_block += "".join(f"- [{h['source']}] {h['text']}\n" for h in warehouse_hits)
+
+    # Previous Document Context
     prev_ctx_block = ""
     if prev_doc_context:
-        # Find the most relevant slice for this heading
         best_slice = prev_doc_context[:400]
-        for w in re.findall(r'\w+', heading_text.lower()):
-            idx = prev_doc_context.lower().find(w)
+        # Search for heading keywords in previous context to find relevant overlap
+        for word in re.findall(r'\w+', heading_text.lower()):
+            idx = prev_doc_context.lower().find(word)
             if idx >= 0:
                 best_slice = prev_doc_context[max(0, idx - 50): idx + 350]
                 break
@@ -569,12 +409,24 @@ def fill_section(
             "Do NOT copy this text; use it only for consistency:\n"
             f"{best_slice}\n"
         )
+    
+    return warehouse_block, prev_ctx_block
 
-    # ── Doc-type guidance for this chain position ─────────────────────────────
+def _build_fill_messages(
+    template_type: str, 
+    heading_text: str, 
+    heading: str,
+    task: str, 
+    snippet: str, 
+    req_lines: str, 
+    warehouse_context: str, 
+    prev_ctx_block: str, 
+    user_query: str
+) -> list[dict]:
+    """Constructs the system and user messages for the LLM."""
     doc_guidance = _DOC_GUIDANCE.get(template_type, "technical embedded-systems specifications")
-
-    prompt = (
-        "<|im_start|>system\n"
+    
+    system_msg = (
         f"You are a senior technical writer producing the '{heading_text}' section "
         f"of a {template_type} document for aerospace/defense embedded systems.\n"
         f"This {template_type} document covers: {doc_guidance}.\n"
@@ -584,95 +436,202 @@ def fill_section(
         "• All content must be grounded in the REQUIREMENTS below.\n"
         "• Keep all Markdown table pipes, bullets, and bold text intact.\n"
         f"• Write content appropriate for a {template_type} — do NOT include content that "
-        "belongs to a different document type.\n"
-        "<|im_end|>\n"
-        "<|im_start|>user\n"
+        "belongs to a different document type."
+    )
+    
+    user_msg = (
         f"SECTION HEADING: {heading}\n\n"
         f"TEMPLATE CONTENT TO FILL:\n{snippet}\n\n"
         f"REQUIREMENTS:\n{req_lines}"
+        + warehouse_context
         + prev_ctx_block
         + (f"\nADDITIONAL INSTRUCTIONS: {user_query}\n" if user_query else "")
-        + "<|im_end|>\n"
-        "<|im_start|>assistant\n"
+    )
+    
+    return [
+        {"role": "system", "content": system_msg},
+        {"role": "user", "content": user_msg}
+    ]
+
+
+# ─── Main Section Filling Logic ───────────────────────────────────────────────
+
+async def fill_section(
+    llm: OpenAI_API,
+    section: dict,
+    reqs: list[dict],
+    user_query: str = "",
+    prev_doc_context: str = "",
+    template_type: str = "SyRS",
+) -> str:
+    """
+    Async Generator that fills a document section using RAG and an LLM.
+    Yields status updates and streaming deltas, finishing with the full content.
+    """
+    heading, heading_text, content = section["heading"], section["heading_text"], section["content"]
+
+    # 1. Immediate Return for Static Sections
+    if not section.get("needs_filling"):
+        result = f"{heading}\n\n{content}" if content else heading
+        if heading and _is_diagram_section(section) and reqs:
+            result += await generate_mermaid_block(llm, heading_text, reqs)
+        yield {"type": "content", "body": result}
+        return
+
+    # 2. Context & Requirement Routing
+    relevant = route_requirements(reqs, heading, content)
+    if not relevant:
+        # Fallback if no requirements found
+        clean = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL).strip()
+        result = f"{heading}\n\n{clean}" if clean else heading
+        if heading and _is_diagram_section(section):
+            result += await generate_mermaid_block(llm, heading_text, reqs[:8] if reqs else [])
+        elif _is_flowchart_section(section, template_type):
+            result += await generate_flowchart_block(llm, heading_text, reqs[:8] if reqs else [])
+        yield {"type": "content", "body": result}
+        return
+
+    # 3. Preparation for LLM Call
+    req_lines = "\n".join(f"[{r.get('id','?')}] {r.get('text','')}" for r in relevant[:6])
+    task, snippet, max_tok = _get_prompt_strategy(content)
+    warehouse_ctx, prev_ctx = _get_context_blocks(heading_text, content, prev_doc_context)
+    
+    messages = _build_fill_messages(
+        template_type, heading_text, heading, task, snippet, 
+        req_lines, warehouse_ctx, prev_ctx, user_query
     )
 
-    try:
-        resp   = llm(
-            prompt,
-            max_tokens=max_tok,
-            temperature=0.06,
-            stop=["<|im_end|>", "<|im_start|>"],
-            echo=False,
-        )
-        raw_body = resp["choices"][0]["text"].strip()
+    # 4. LLM Call with Retry Logic
+    result_body = ""
+    for attempt in range(3):
+        print(f"  🔄 Section '{heading_text}' - Attempt {attempt+1}/3")
+        try:
+            # Base delay to prevent burst limit issues
+            if attempt > 0:
+                wait_time = 5 * (2 ** attempt)
+                msg = f"⏳ API busy. Retrying {attempt+1}/3..."
+                yield {"type": "status", "message": msg}
+                await asyncio.sleep(wait_time)
+            else:
+                await asyncio.sleep(0.5)
 
-        # ── Fix 2: strip echoed heading ───────────────────────────────────────
-        body = _strip_leading_heading(raw_body, heading_text)
+            yield {"type": "section_start", "heading": heading}
 
-        result = f"{heading}\n\n{body}" if heading else body
+            # Use streaming for better UX
+            resp = await llm.chat.completions.create(
+                model="deepseek-ai/deepseek-v4-flash",
+                messages=messages,
+                max_tokens=max_tok,
+                temperature=0.5,
+                stop=["<|im_end|>", "<|im_start|>"],
+                stream=True,
+                extra_body={"reasoning": {"effort": "medium"}}
+            )
+            
+            raw_body = ""
+            heading_stripped = False
+            buffer = ""
 
-    except Exception as exc:
-        print(f"  ⚠️  fill_section error ({heading[:40]}): {exc}")
-        clean  = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL).strip()
-        result = f"{heading}\n\n{clean}" if heading else clean
+            print(f"  📡 Streaming '{heading_text}': ", end="", flush=True)
+            async for chunk in resp:
+                if not hasattr(chunk, "choices") or not chunk.choices: continue
+                delta = chunk.choices[0].delta.content
+                if not delta: continue
+                print(repr(delta), end="|", flush=True)
+                raw_body += delta
+                
+                # Logic to strip the heading if the LLM parrots it back
+                if not heading_stripped and heading_text:
+                    buffer += delta
+                    if "\n" in buffer:
+                        lines = buffer.split("\n", 1)
+                        if lines[0].lstrip("#").strip().lower() == heading_text.lower().strip():
+                            heading_stripped = True
+                            if len(lines) > 1: yield {"type": "delta", "delta": lines[1].lstrip("\n")}
+                        else:
+                            heading_stripped = True
+                            yield {"type": "delta", "delta": buffer}
+                    elif len(buffer) > 150: # Give up on stripping if no newline soon
+                        heading_stripped = True
+                        yield {"type": "delta", "delta": buffer}
+                else:
+                    yield {"type": "delta", "delta": delta}
+            print(" [DONE]")
 
-    # ── Fix 4: inject sanitised Mermaid diagram ───────────────────────────────
+            result_body = _strip_leading_heading(raw_body.strip(), heading_text)
+            print(f"  ✨ Section '{heading_text}' filled successfully ({len(result_body)} chars).")
+            break # Success
+
+        except Exception as exc:
+            err_msg = str(exc).lower()
+            if any(k in err_msg for k in ("429", "rate limit", "too many requests")):
+                if attempt < 2:
+                    continue
+                msg = f"❌ Rate limit exceeded for '{heading_text}'. Using fallback content."
+                print(f"  {msg}")
+                yield {"type": "status", "message": msg}
+            else:
+                print(f"  ⚠️  LLM error ({heading_text}): {exc}")
+                yield {"type": "status", "message": f"⚠️ Error filling section: {exc}"}
+            
+            # Final fallback to original template content if LLM fails after retries
+            clean = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL).strip()
+            result_body = clean
+            break
+
+    # 5. Assemble Final Result
+    final_md = f"{heading}\n\n{result_body}" if heading else result_body
+    
+    # Append diagrams if applicable
     if heading and _is_diagram_section(section) and reqs:
-        result += generate_mermaid_block(llm, heading_text, relevant)
+        final_md += await generate_mermaid_block(llm, heading_text, relevant)
     elif _is_flowchart_section(section, template_type) and reqs:
-        result += generate_flowchart_block(llm, heading_text, relevant)
+        final_md += await generate_flowchart_block(llm, heading_text, relevant)
 
-    return result
+    yield {"type": "content", "body": final_md}
+
 
 
 # ─── Public API ───────────────────────────────────────────────────────────────
 
-def generate_document(
+async def generate_document(
     reqs: list[dict],
     user_query: str = "",
     template_type: str = "SyRS",
     prev_doc_context: str = "",
 ) -> str:
-    """
-    Synchronous full-document generation (section-by-section).
-    Returns the complete filled document as a markdown string.
-    """
     t0  = time.time()
-    llm = get_document_llm()
-    if not llm:
+    document_llm = get_document_llm()
+    if not document_llm:
         return "**Error:** Document model not loaded. Check model path in llm_handler.py."
 
     template = load_template(template_type)
     sections = parse_template_sections(template)
     need_fill = sum(1 for s in sections if s["needs_filling"])
-    print(f"📄 {template_type}: {len(sections)} sections, {need_fill} to fill, "
-          f"{len(reqs)} requirements, prev_ctx={'yes' if prev_doc_context else 'no'}")
-
+    print("======================================================================")
+    print(f"📄 {template_type}: {need_fill} to fill : Start Time : {t0}")
+    print("======================================================================")
+   
     parts: list[str] = []
-    for i, sec in enumerate(sections):
-        ts     = time.time()
-        filled = fill_section(llm, sec, reqs, user_query, prev_doc_context, template_type)
-        parts.append(filled)
-        if sec["needs_filling"]:
-            print(f"  ✓ [{i+1}/{len(sections)}] {sec['heading_text'][:50]} "
-                  f"({time.time()-ts:.1f}s)")
-
-    doc = "\n\n".join(parts)
+    for index, section in enumerate(sections):
+        # Handle the generator output for non-streaming calls
+        filled_body = ""
+        async for update in fill_section(document_llm, section, reqs, user_query, prev_doc_context, template_type):
+            if update["type"] == "content":
+                filled_body = update["body"]
+        parts.append(filled_body)
+        
+    doc = "\n\n".join(parts) if parts else ""
     print(f"✅ {template_type} complete in {time.time()-t0:.1f}s")
     return doc
 
 
-def generate_document_sections(
+async def generate_document_sections(
     reqs: list[dict],
     user_query: str = "",
     template_type: str = "SyRS",
     prev_doc_context: str = "",
 ):
-    """
-    Generator for SSE streaming — one dict per section.
-    Yields: {section_num, total, heading, content, done}
-    Final item: done=True.
-    """
     llm = get_document_llm()
     if not llm:
         yield {"error": "Document model not loaded", "done": True}
@@ -683,12 +642,18 @@ def generate_document_sections(
     total    = len(sections)
 
     for i, sec in enumerate(sections):
-        filled = fill_section(llm, sec, reqs, user_query, prev_doc_context, template_type)
+        filled_body = ""
+        async for update in fill_section(llm, sec, reqs, user_query, prev_doc_context, template_type):
+            if update["type"] in ("status", "delta", "section_start"):
+                yield {**update, "done": False, "section_num": i + 1}
+            elif update["type"] == "content":
+                filled_body = update["body"]
+
         yield {
             "section_num": i + 1,
             "total":       total,
             "heading":     sec["heading"],
-            "content":     filled,
+            "content":     filled_body,
             "done":        False,
         }
 
@@ -696,11 +661,6 @@ def generate_document_sections(
 
 
 def extract_context_for_next(doc_md: str, max_chars: int = 800) -> str:
-    """
-    Extract a representative slice from a generated document to inject as
-    reference context into the next document in the chain.
-    Reduced to 800 chars (from 1200) to limit cross-doc bleeding.
-    """
     lines   = doc_md.split("\n")
     keeper  = []
     in_spec = False
@@ -718,3 +678,49 @@ def extract_context_for_next(doc_md: str, max_chars: int = 800) -> str:
             break
     result = "\n".join(keeper)
     return result[:max_chars] if result else doc_md[:max_chars]
+
+
+# ─── Rephrasing Logic ─────────────────────────────────────────────────────────
+
+async def rephrase_content(text: str, selected_reqs: list, style: str = "concise") -> list[str]:
+    llm = get_document_llm()
+    if not llm:
+        return [text] * 3
+    
+    req_context = "\n".join([f"- {r['text']}" for r in selected_reqs[:5]])
+    
+    prompt = f"""Rephrase the following technical document section in 3 different ways.
+Style: {style}
+Context Requirements:
+{req_context}
+
+Section to rephrase:
+{text}
+
+Return exactly 3 versions, separated by '---VERSION-SEP---'. Do not include any other text."""
+    
+    try:
+        response = await llm.chat.completions.create(
+            model="minimaxai/minimax-m2.7",
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.5,
+            stream=False
+        )
+        content = response.choices[0].message.content.strip()
+        
+        versions = [v.strip() for v in content.split('---VERSION-SEP---') if v.strip()]
+        return (versions + [text, text, text])[:3]
+    except Exception as e:
+        print(f"Rephrase error: {e}")
+        return [text] * 3
+
+# ─── AIR-GAPPED CONFIGURATION (Uncomment to use local Ollama) ────────────────
+# def get_document_llm():
+#     global _document_llm
+#     if _document_llm is None:
+#         _document_llm = OpenAI(
+#             api_key="ollama",
+#             base_url="http://localhost:11434/v1"
+#         )
+#     return _document_llm
+# ─────────────────────────────────────────────────────────────────────────────

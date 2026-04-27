@@ -16,21 +16,19 @@ from llm_handler import get_code_llm
 from config import CODE_DIR
 
 # ─── Protocol detection ───────────────────────────────────────────────────────
+# Load dictionaries from warehouse
+warehouse_path = Path(__file__).parent.parent / "warehouse"
 
-_PROTOCOL_MAP: dict[str, list[str]] = {
-    "RS422":    ["rs422", "rs-422", "rs 422"],
-    "RS232":    ["rs232", "rs-232", "rs 232"],
-    "UART":     ["uart", "usart"],
-    "CAN":      ["can bus", "canbus", "iso 11898"],
-    "I2C":      ["i2c", "i²c", "two-wire"],
-    "SPI":      ["spi"],
-    "PCIe":     ["pcie", "pci express"],
-    "PCI":      ["pci"],
-    "Ethernet": ["ethernet", "10base", "100base", "gigabit"],
-    "ADC":      ["adc", "analog-to-digital"],
-    "DAC":      ["dac", "digital-to-analog"],
-    "JTAG":     ["jtag", "ieee 1149"],
-}
+with open(warehouse_path / "dicts.json", "r") as f:
+    warehouse_dicts = json.load(f)
+
+with open(warehouse_path / "lists.json", "r") as f:
+    warehouse_lists = json.load(f)
+
+with open(warehouse_path / "prompts.json", "r") as f:
+    warehouse_prompts = json.load(f)
+
+_PROTOCOL_MAP = warehouse_dicts["protocol_map"]
 
 def detect_protocol(text: str) -> str:
     """Return the first matched protocol or 'General'."""
@@ -88,8 +86,13 @@ class CodeGenerator:
 
         prompt = (
             "<|im_start|>system\n"
-            "You are an expert embedded C programmer. "
-            f"Generate clean, portable, production-quality C code for a {protocol} driver/interface.\n"
+            "You are an expert embedded C programmer specializing in safety-critical systems. "
+            "Your task is to generate clean, portable, and MISRA C (2012/2023) compliant code. "
+            f"Generate production-quality C code for a {protocol} driver/interface.\n"
+            "STRICT RULES:\n"
+            "- Strictly follow MISRA C guidelines (e.g., no unreachable code, no goto, no dynamic memory allocation).\n"
+            "- Include Doxygen-style comments for all functions and structs.\n"
+            "- Use explicit width types from stdint.h (e.g., uint32_t instead of unsigned int).\n"
             "Output format — use these EXACT markers (no other text before/after):\n\n"
             f"{_HEADER_MARKER}\n"
             "```c\n"
