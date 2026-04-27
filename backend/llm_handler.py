@@ -53,7 +53,7 @@ def get_document_llm():
     global _document_llm
     if _document_llm is None:
         _document_llm = AsyncOpenAI(
-            api_key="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",
+            api_key="[API_KEY]",
             base_url="https://integrate.api.nvidia.com/v1"
         )
     return _document_llm
@@ -63,7 +63,7 @@ def get_code_llm():
     global _code_llm
     if _code_llm is None:
         _code_llm = AsyncOpenAI(
-            api_key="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",
+            api_key="[API_KEY]",
             base_url="https://integrate.api.nvidia.com/v1"
         )
     return _code_llm
