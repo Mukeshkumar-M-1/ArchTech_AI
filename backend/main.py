@@ -335,7 +335,7 @@ async def generate_code(request: CodeRequest) -> dict:
     """
     all_results = []
     for rid in request.requirement_ids:
-        pairs = process_requirement_to_code(rid)
+        pairs = await process_requirement_to_code(rid)
         all_results.extend(pairs)
     return {"generated": all_results}
 

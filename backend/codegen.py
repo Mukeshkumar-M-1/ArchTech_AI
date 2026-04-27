@@ -22,12 +22,6 @@ warehouse_path = Path(__file__).parent.parent / "warehouse"
 with open(warehouse_path / "dicts.json", "r") as f:
     warehouse_dicts = json.load(f)
 
-with open(warehouse_path / "lists.json", "r") as f:
-    warehouse_lists = json.load(f)
-
-with open(warehouse_path / "prompts.json", "r") as f:
-    warehouse_prompts = json.load(f)
-
 _PROTOCOL_MAP = warehouse_dicts["protocol_map"]
 
 def detect_protocol(text: str) -> str:
@@ -64,22 +58,9 @@ class CodeGenerator:
     def __init__(self):
         self.llm = get_code_llm()
 
-    def generate(self, requirement_text: str, protocol: str) -> dict:
+    async def generate(self, requirement_text: str, protocol: str) -> dict:
         """
         Generates C code for a specific requirement and protocol using the Code LLM.
-
-        Logic:
-            1. Constructs a prompt with specific markers for header and source blocks.
-            2. Calls the Code LLM (Qwen) with a low temperature for deterministic output.
-            3. Parses the LLM response using markers (=== HEADER === / === SOURCE ===).
-            4. Returns a dictionary containing the generated header and source content.
-
-        Args:
-            requirement_text (str): The raw technical requirement.
-            protocol (str): The detected communication protocol (e.g., 'PCIe').
-
-        Returns:
-            dict: Contains 'header', 'source', and 'protocol' keys, or an 'error' key.
         """
         if not self.llm:
             return {"error": "Code LLM not loaded — check model path in llm_handler.py"}
@@ -111,14 +92,14 @@ class CodeGenerator:
         )
 
         try:
-            resp   = self.llm(
-                prompt,
+            resp = await self.llm.chat.completions.create(
+                model="deepseek-ai/deepseek-v4-flash",
+                messages=[{"role": "user", "content": prompt}],
                 max_tokens=2500,
                 temperature=0.05,
-                stop=["<|im_end|>"],
-                echo=False,
+                stop=["<|im_end|>"]
             )
-            output = resp["choices"][0]["text"].strip()
+            output = resp.choices[0].message.content.strip()
 
             if _SOURCE_MARKER in output:
                 parts  = output.split(_SOURCE_MARKER)
@@ -143,21 +124,9 @@ class CodeGenerator:
 
 # ─── Public entry point ───────────────────────────────────────────────────────
 
-def process_requirement_to_code(rid: str) -> list[dict]:
+async def process_requirement_to_code(rid: str) -> list[dict]:
     """
     Orchestrates the transformation of a stored requirement into C source files.
-
-    Logic:
-        1. Loads the requirement JSON by ID.
-        2. Detects all applicable protocols (e.g., a requirement might mention both SPI and UART).
-        3. For each protocol, generates a .h and .c file using CodeGenerator.
-        4. Saves the files to 'generated_code/' with naming convention 'RID_protocol.c/h'.
-
-    Args:
-        rid (str): The unique requirement ID (e.g., 'SYR-a1b2c3d4').
-
-    Returns:
-        list[dict]: List of results for each generated protocol (paths, content, protocol name).
     """
     req_file = Path(f"requirements/{rid}.json")
     if not req_file.exists():
@@ -172,7 +141,7 @@ def process_requirement_to_code(rid: str) -> list[dict]:
     results = []
 
     for protocol in protocols:
-        result = gen.generate(text, protocol)
+        result = await gen.generate(text, protocol)
 
         if "error" in result:
             print(f"Code gen failed for {rid} / {protocol}: {result['error']}")
