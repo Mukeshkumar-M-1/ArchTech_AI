@@ -1,0 +1,10 @@
+{
+  "preferred_modal": "shall",
+  "forbidden_words": [
+    "maybe",
+    "probably",
+    "approximately unless justified"
+  ],
+  "template_policy": "Keep the office heading structure unchanged.",
+  "unknown_fact_policy": "Mark uncertain values as TBD for review."
+}
