@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environments
+.env
+.venv
+venv/
+ENV/
+
+# Project Specific
+requirements.db
+requirements_dump.json
+*.odt
+*.pdf
+*.docx
+samples/
+
+# Logs
+*.log
+pipeline_debug/
+
+# IDEs
+.vscode/
+.idea/
+.DS_Store
